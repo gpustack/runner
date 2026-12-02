@@ -180,6 +180,54 @@ def test_cann_vllm_requires_matching_engine_and_ascend_plugin(
 
 
 @pytest.mark.parametrize(
+    "backend, service, engine, installed, expected_promoted",
+    [
+        ("hggc", "vllm", "0.33.0", "0.33.0+v0.1.0.ppu2.2.1", True),
+        ("hggc", "sglang", "0.5.23", "0.5.23+v0.1.0.ppu2.2.1", True),
+        ("hggc", "sglang", "0.5.23", "0.5.23", True),
+        ("hggc", "vllm", "0.33.0", "0.33.1+v0.1.0.ppu2.2.1", False),
+        ("hggc", "vllm", "0.33.0", "0.33.0+cu130", False),
+        ("hggc", "sglang", "0.5.23", "0.5.23+ppu2.2.1", False),
+        ("cuda", "vllm", "0.33.0", "0.33.0+v0.1.0.ppu2.2.1", False),
+        ("cuda", "sglang", "0.5.23", "0.5.23+cu130", False),
+    ],
+)
+def test_engine_local_suffix_promotion_is_scoped_to_backend_and_service(
+    backend,
+    service,
+    engine,
+    installed,
+    expected_promoted,
+):
+    support = HEADER.format(
+        rows=_row(
+            backend=backend,
+            runtime="13.0",
+            service=service,
+            engine=engine,
+            platforms="linux/amd64",
+            status="prepared",
+        ),
+    )
+    job = _job(
+        backend=backend,
+        backend_version="13.0",
+        service=service,
+        service_version=engine,
+        platform="linux/amd64",
+        platform_tag=f"{backend}-{service}-linux-amd64",
+        tag=f"{backend}-{service}",
+    )
+    promoted = promote_mod.promote_support(
+        support,
+        [job],
+        {job["platform_tag"]: {service: installed}},
+    )
+    expected_status = "published" if expected_promoted else "prepared"
+    assert f"| {engine} | - | linux/amd64 | {expected_status} |" in promoted
+
+
+@pytest.mark.parametrize(
     "raw, expected",
     [
         ("950/A5", "950"),

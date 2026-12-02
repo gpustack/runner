@@ -256,12 +256,17 @@ def _installed_engine_matches(job, installed):
         return True
     # Upstream vLLM setup.py adds accelerator build identifiers to releases;
     # vllm-ascend builds with VLLM_TARGET_DEVICE=empty (e.g. 0.27.1+empty).
+    # T-Head PPU vendor builds tag both vLLM and SGLang with the vendor
+    # release and PPU SDK (e.g. 0.33.0+v0.1.0.ppu2.2.1).
     # Compare the public release without discarding rc/post/dev components.
-    suffix = {"cuda": r"cu[0-9]+", "rocm": r"rocm[0-9]+", "cann": r"empty"}.get(
-        job["backend"],
-    )
+    services, suffix = {
+        "cuda": ({"vllm"}, r"cu[0-9]+"),
+        "rocm": ({"vllm"}, r"rocm[0-9]+"),
+        "cann": ({"vllm"}, r"empty"),
+        "hggc": ({"vllm", "sglang"}, r"v[0-9]+(\.[0-9]+)*\.ppu[0-9]+(\.[0-9]+)*"),
+    }.get(job["backend"], (set(), None))
     return bool(
-        job["service"] == "vllm"
+        job["service"] in services
         and suffix
         and expected.local is None
         and re.fullmatch(suffix, measured.local or "")
