@@ -128,7 +128,15 @@ def test_missing_selected_recipe_fails_without_using_another_context(
     assert "vllm" in result.stderr
 
 
-def _expand(pack: Path, tmp_path: Path, service="vllm", backend="all", operation=""):
+def _expand(
+    pack: Path,
+    tmp_path: Path,
+    service="vllm",
+    backend="all",
+    operation="",
+    *,
+    for_release=True,
+):
     output = tmp_path / "output"
     result = subprocess.run(  # noqa: S603
         ["bash", str(EXPAND_MATRIX)],  # noqa: S607
@@ -141,7 +149,7 @@ def _expand(pack: Path, tmp_path: Path, service="vllm", backend="all", operation
             "INPUT_POST_OPERATION": operation,
             "INPUT_ARGS": "",
             "INPUT_TAG": "",
-            "INPUT_FOR_RELEASE": "true",
+            "INPUT_FOR_RELEASE": str(for_release).lower(),
             "INPUT_RUNNER_PROFILE": "normal",
             "GITHUB_OUTPUT": str(output),
         },
@@ -299,6 +307,22 @@ def test_repository_matrix_expands_every_supported_pair(tmp_path, service):
     assert {
         (job["backend"], job["service"]) for job in output["build_jobs"]
     } == expected
+
+
+@pytest.mark.parametrize("service", ["vllm", "sglang"])
+def test_dev_matrix_builds_and_manifests_use_dev_tags(tmp_path, service):
+    result, output = _expand(PACK_DIR, tmp_path, service=service, for_release=False)
+    assert result.returncode == 0, result.stderr
+    jobs = output["build_jobs"]
+    assert jobs
+    for job in jobs:
+        assert job["tag"].endswith("-dev")
+        platform = job["platform_tag"]
+        os_name, arch, *_ = job["platform"].split("/")
+        release_platform = f"{job['tag'].removesuffix('-dev')}-{os_name}-{arch}"
+        assert platform == f"{release_platform}-dev"
+        assert job["platform_tag_cache"][0] == release_platform
+        assert platform in output["manifest_jobs"][job["tag"]]
 
 
 def test_rocm_vllm_matrix_expansion_matches_rules(tmp_path):
