@@ -54,16 +54,13 @@ env:
 jobs:
   # Transfer Image.
   copy:
-    # skopeo only moves registry blobs, so the runner OS and arch do not matter.
-    runs-on: ubuntu-24.04
+    runs-on: macos-latest
     steps:
       - name: Deps
         run: |
           #!/usr/bin/env bash
 
-          if ! command -v skopeo >/dev/null 2>&1; then
-            sudo apt-get update -y && sudo apt-get install -y --no-install-recommends skopeo
-          fi
+          brew install skopeo
           skopeo --version
       - name: Copy
         env:
