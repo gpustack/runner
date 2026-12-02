@@ -24,8 +24,8 @@ ARG CMAKE_MAX_JOBS
 ARG HGGC_VERSION=13.0
 ARG HGGC_VERSION_EXTRA
 ARG HGGC_ARCHS
-ARG VLLM_VERSION=0.23.0
-ARG VLLM_TORCH_VERSION=2.10.0
+ARG VLLM_VERSION=0.33.0
+ARG VLLM_TORCH_VERSION=2.13.0
 ARG VLLM_BASE_IMAGE=gpustack/runner:hggc${HGGC_VERSION}${HGGC_VERSION_EXTRA}-vllm${VLLM_VERSION}-python${PYTHON_VERSION}-vanilla
 
 # Stage Bake Runtime
@@ -229,7 +229,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 RUN <<EOF
     # Buildkit
 
-    rm -rf /root/.pip/pip.conf
+    mkdir -p /root/.pip && rm -rf /root/.pip/pip.conf
     cat <<EOT >/root/.pip/pip.conf
 [global]
 index-url = https://mirrors.aliyun.com/pypi/simple/
@@ -252,7 +252,8 @@ psutil
 pipx<=1.8.0
 uv<=0.9.11
 EOT
-    python3 -m pip install -r /tmp/requirements.txt
+    # The base image sets PIP_INDEX_URL, which would override pip.conf.
+    env -u PIP_INDEX_URL python3 -m pip install -r /tmp/requirements.txt
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -308,7 +309,9 @@ RUN <<EOF
     # Postprocess
 
     # Review
+    # vLLM may live in a virtual environment ahead of the system Python on PATH.
     uv pip tree \
+        --python "$(command -v python3)" \
         --package vllm \
         --package flash-attn \
         --package torch
@@ -316,9 +319,7 @@ EOF
 
 ## Entrypoint
 
-ENV RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1 \
-    MACA_SMALL_PAGESIZE_ENABLE=1 \
-    VLLM_USE_V1=0
+ENV RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1
 
 WORKDIR /
 ENTRYPOINT [ "tini", "--" ]

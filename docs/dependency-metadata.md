@@ -147,19 +147,21 @@ Query names must match keys in the `dependencies` map. Versions are stored verba
 as PEP 440 versions for nonempty specifiers. A mapping entry does not guarantee installation in
 every image.
 
-## Accelerator suffixes in vLLM versions
+## Accelerator suffixes in engine versions
 
 Accelerator builds of vLLM are published as one distribution whose `VERSION` carries a local
-suffix, such as `0.29.0+cu129` or `0.29.0+rocm723`. These are suffixes of the version, not of the
+suffix, such as `0.29.0+cu129` or `0.29.0+rocm723`. T-Head PPU vendor builds suffix both vLLM and
+SGLang, such as `0.33.0+v0.1.0.ppu2.2.1`. These are suffixes of the version, not of the
 distribution name. Accelerator plugins are separate distributions in their own right, such as
 `vllm-ascend`, recorded under their own name. Dependency queries accept version ranges for
 plugins too; exact plugin matching applies to support promotion.
 
 Support promotion compares the collected installed version against the version the matrix
-requested. An exact match passes. Otherwise, for vLLM only, the comparison also accepts a build
-whose local suffix is the accelerator identifier for that backend (`cu<digits>` for cuda,
-`rocm<digits>` for rocm) when the requested version carries no suffix of its own and the public
-parts are equal. The comparison is limited to release identity:
+requested. An exact match passes. Otherwise, for vLLM, and for SGLang on hggc, the comparison
+also accepts a build whose local suffix is the accelerator identifier for that backend
+(`cu<digits>` for cuda, `rocm<digits>` for rocm, `empty` for cann, and `v<release>.ppu<sdk>` for
+hggc) when the requested version carries no suffix of its own and the public parts are equal.
+The comparison is limited to release identity:
 
 - Raw measured versions are retained in the resulting metadata; the suffix is not stripped.
 - The plugin is compared exactly, not by suffix rule.

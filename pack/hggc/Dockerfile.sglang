@@ -24,8 +24,8 @@ ARG CMAKE_MAX_JOBS
 ARG HGGC_VERSION=13.0
 ARG HGGC_VERSION_EXTRA
 ARG HGGC_ARCHS
-ARG SGLANG_VERSION=0.5.9
-ARG SGLANG_TORCH_VERSION=2.9.0
+ARG SGLANG_VERSION=0.5.23
+ARG SGLANG_TORCH_VERSION=2.13.0
 ARG SGLANG_BASE_IMAGE=gpustack/runner:hggc${HGGC_VERSION}${HGGC_VERSION_EXTRA}-sglang${SGLANG_VERSION}-python${PYTHON_VERSION}-vanilla
 
 # Stage Bake Runtime
@@ -229,7 +229,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 RUN <<EOF
     # Buildkit
 
-    rm -rf /root/.pip/pip.conf
+    mkdir -p /root/.pip && rm -rf /root/.pip/pip.conf
     cat <<EOT >/root/.pip/pip.conf
 [global]
 index-url = https://mirrors.aliyun.com/pypi/simple/
@@ -252,7 +252,8 @@ psutil
 pipx<=1.8.0
 uv<=0.9.11
 EOT
-    python3 -m pip install -r /tmp/requirements.txt
+    # The base image sets PIP_INDEX_URL, which would override pip.conf.
+    env -u PIP_INDEX_URL python3 -m pip install -r /tmp/requirements.txt
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -312,6 +313,7 @@ RUN <<EOF
         --package sglang \
         --package sglang-router \
         --package sgl-kernel \
+        --package sglang-kernel \
         --package flash-attn \
         --package triton \
         --package vllm \
