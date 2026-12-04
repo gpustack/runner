@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 PROBE = Path(__file__).resolve().parents[2] / "pack" / "probe_dependencies.py"
 
@@ -102,3 +106,62 @@ def test_unmatched_conflict_ignored_under_pattern_mapping(tmp_path):
     result = _probe(tmp_path, {"acme": ["acme-*"]})
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["distributions"] == {}
+
+
+@pytest.mark.parametrize(
+    "version_output, exit_code, expected",
+    [
+        ("debug\nvllm-router 0.1.18", 0, {"vllm-router-native": "0.1.18"}),
+        ("vllm-router 0.1.18", 1, {}),
+        ("other-router 0.1.18", 0, {}),
+    ],
+)
+def test_native_vllm_router_version_is_measured_from_the_binary(
+    tmp_path,
+    monkeypatch,
+    version_output,
+    exit_code,
+    expected,
+):
+    executable = tmp_path / "vllm-router"
+    executable.write_bytes(b"\x7fELF")
+    probe = runpy.run_path(str(PROBE))["probe"]
+    monkeypatch.setitem(probe.__globals__, "NATIVE_VLLM_ROUTER", str(executable))
+    argv = [str(executable), "--version"]
+    run = Mock(return_value=subprocess.CompletedProcess(argv, 0, version_output))
+    if exit_code:
+        run.side_effect = subprocess.CalledProcessError(exit_code, argv)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert (
+        probe({"vllm-router-native": ["vllm-router-native"]})["distributions"]
+        == expected
+    )
+    run.assert_called_once_with(
+        argv,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+
+
+def test_legacy_vllm_router_launcher_does_not_report_a_native_binary(
+    tmp_path,
+    monkeypatch,
+):
+    _dist_info(tmp_path, "vllm-router", "0.1.17")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    executable = tmp_path / "vllm-router"
+    executable.write_text(
+        f"#!{sys.executable}\nprint('vllm-router 0.1.17')\n",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    probe = runpy.run_path(str(PROBE))["probe"]
+    monkeypatch.setitem(probe.__globals__, "NATIVE_VLLM_ROUTER", str(executable))
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
+    assert probe(
+        {"vllm-router": ["vllm-router"], "vllm-router-native": ["vllm-router-native"]},
+    )["distributions"] == {"vllm-router": "0.1.17"}
+    run.assert_not_called()

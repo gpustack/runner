@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -617,6 +618,52 @@ def test_list_runners_rejects_unknown_keys():
         list_runners(unknown_key="whatever")
 
 
+def test_role_images_are_not_inference_runners(tmp_path):
+    engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
+    role = {
+        "backend": "cpu",
+        "backend_version": "",
+        "original_backend_version": "",
+        "backend_variant": "",
+        "service": "vllm-router",
+        "service_version": "0.1.17",
+        "platform": "linux/amd64",
+        "docker_image": "vllm/vllm-router:v0.1.17",
+        "role_image": {"programs": [{"name": "vLLM Router", "version": "0.1.17"}]},
+    }
+    catalog = tmp_path / "runner.py.json"
+    catalog.write_text(json.dumps([engine, role]), encoding="utf-8")
+
+    assert list_runners(data_path=catalog, todict=True) == [engine]
+    assert [runner.service for runner in list_service_runners(data_path=catalog)] == [
+        "vllm",
+    ]
+    assert [runner.backend for runner in list_backend_runners(data_path=catalog)] == [
+        "cuda",
+    ]
+
+
+def test_list_runners_preserves_verified_image_and_program_facts(tmp_path):
+    engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
+    engine.update(
+        image_manifest_digest="sha256:" + "1" * 64,
+        image_index_digest="sha256:" + "2" * 64,
+        bundles=[
+            {
+                "name": "vllm-router",
+                "version": "0.1.18",
+                "entrypoint": "/usr/local/bin/vllm-router",
+            },
+        ],
+    )
+    catalog = tmp_path / "runner.py.json"
+    catalog.write_text(json.dumps([engine]), encoding="utf-8")
+
+    [runner] = list_runners(data_path=catalog)
+    assert runner.to_dict() == engine
+    assert list_runners(data_path=catalog, todict=True) == [engine]
+
+
 def test_runner_dependencies_is_optional():
     """
     An entry predating dependency probing keeps the field unset, and it must
@@ -635,7 +682,7 @@ def test_runner_dependencies_is_optional():
     }
     runner = Runner.from_dict(item)
     assert runner.dependencies is None
-    assert "dependencies" not in runner.to_dict()
+    assert runner.to_dict() == item
 
 
 def test_bundled_catalog_omits_absent_dependencies():

@@ -53,13 +53,32 @@ CUDA/VoxBox and CANN/MindIE have explicit rules for their existing published run
 3. Backend and service versions are split into major/minor components for tag construction.
 4. Each surviving rule becomes one job per requested platform.
 
-The tag is assembled from those parts, following the naming convention: a backend version with
-its patch dropped, an optional backend variant, and the service with its full version. A `-dev`
-suffix is appended unless the expansion is for a release. Everything is lowercased.
+The tag uses the backend major and minor version, an optional backend variant, and the full
+service version. Normal development builds append `-dev` to both the manifest tag and the
+platform tag, such as `cuda13.0-vllm0.34.0-linux-amd64-dev`. Release builds use the unsuffixed
+tags. Explicit post operations retain their historical platform tags.
 
 `make package` consumes the expanded jobs directly. Each job builds with
 `--platform {platform}` and tags `{namespace}/{repository}:{platform_tag}`, with a buildx
-builder named `gpustack` that supports emulation for foreign platforms.
+builder named `gpustack` that supports emulation for foreign platforms. Local builds default
+to development tags. Set `PACKAGE_FOR_RELEASE=true` to generate release tags.
+
+## Standalone and bundled Routers
+
+New vLLM Router and native SGLang Router versions are validated per platform
+directly against their upstream container image digests. Role discovery records
+verified artifacts as standalone CPU entries in `gpustack_runner/runner.py.json`.
+GPUStack prefers a standalone image that matches the worker platform and PD recipe.
+See [release automation](release-automation.md#standalone-role-images).
+
+CUDA and CANN vLLM recipes install their existing bundled `vllm-router` wheel.
+SGLang recipes can inherit the older `sglang-router` package from their base
+images. Pack records the installed versions for each platform. Standalone
+Router releases are discovered independently of these engine builds.
+
+To use the old Gateway, select a published image whose dependency metadata
+includes `sglang-router`. For example, use `gpustack/runner:cuda13.0-sglang0.5.22`
+with `python3 -m sglang_router.launch_router` in a custom Router backend.
 
 ## Native per-platform final-image collection by digest
 

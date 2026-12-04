@@ -21,6 +21,26 @@ native platform for each image.
 The build and collection path that produces this data is described in
 [Packaging](packaging.md).
 
+## Router versions
+
+The same `dependencies` map records the installed versions of `vllm-router`,
+`sgl-router`, and `sglang-router` when those Python distributions are present.
+For CUDA and CANN vLLM builds with the Rust Router, the collector checks that
+`/usr/local/bin/vllm-router` is an ELF executable and records the output version
+of `vllm-router --version` as `vllm-router-native`.
+The map can still describe `gpustack-kv-event-sources` on older images that include it.
+
+During catalog merge, Pack adds `image_manifest_digest` and `image_index_digest`
+to the matching Runner row. If an engine image contains a native Router, Pack
+records the measured version and an empty `bundles` list to indicate that a
+standalone launch contract has not been verified in that image. Existing bundle
+records on untouched historical images remain readable.
+
+Discover verifies the official standalone Router executable and required CLI options
+at the upstream platform digest. Single-program Router entries use the outer image
+fields. Multi-program images such as MindIE-Motor carry a `role_image.programs`
+record in the same catalog. Pack preserves standalone records during engine catalog merges.
+
 ## Unknown versus empty dependencies
 
 A missing key, an empty map and a present key mean three different things, and conflating them

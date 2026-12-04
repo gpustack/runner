@@ -2483,6 +2483,48 @@
     "deprecated": false
   },
   {
+    "backend": "cpu",
+    "backend_version": "",
+    "original_backend_version": "",
+    "backend_variant": "vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+    "service": "mindie-motor",
+    "service_version": "3.3.0b1",
+    "platform": "linux/arm64",
+    "docker_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+    "deprecated": false,
+    "image_manifest_digest": "sha256:31c3153799f2324d58c2260f3e851a3bca95b0d360be518556d72c659d015f66",
+    "image_index_digest": "sha256:943edb125ff606fb7247d5ba9465740d5d5c1325aae4f6a15f66afdec1074bba",
+    "role_image": {
+      "motor": {
+        "engine": "vllm-ascend",
+        "engine_version": "0.32.0rc1",
+        "chip": "a2",
+        "os": "ubuntu22.04",
+        "python": "3.12"
+      },
+      "programs": [
+        {
+          "name": "MindIE-Motor",
+          "version": "3.3.0",
+          "entrypoint": [
+            "python3",
+            "-m",
+            "motor.coordinator.main"
+          ]
+        },
+        {
+          "name": "KV Conductor",
+          "version": "0.1.0",
+          "entrypoint": [
+            "python3",
+            "-m",
+            "motor.kv_conductor"
+          ]
+        }
+      ]
+    }
+  },
+  {
     "backend": "cuda",
     "backend_version": "13.0",
     "original_backend_version": "13.0.3",
@@ -5652,5 +5694,57 @@
       "vllm": "0.33.0+rocm100",
       "vllm-omni": "0.33.0rc2.dev0+g4b63581cf.d20261105.rocm"
     }
+  },
+  {
+    "backend": "cpu",
+    "backend_version": "",
+    "original_backend_version": "",
+    "backend_variant": "",
+    "service": "vllm-router",
+    "service_version": "0.1.17",
+    "platform": "linux/amd64",
+    "docker_image": "vllm/vllm-router:v0.1.17",
+    "deprecated": false,
+    "image_manifest_digest": "sha256:cee5be1e3befa8784aa38ad1dfdfce5c121a9d067026d441988e25415404ba2e",
+    "image_index_digest": "sha256:1128e09f5dc92b201753bc2f306488942d608ec747410f6c207354f0bf377c42"
+  },
+  {
+    "backend": "cpu",
+    "backend_version": "",
+    "original_backend_version": "",
+    "backend_variant": "",
+    "service": "vllm-router",
+    "service_version": "0.1.17",
+    "platform": "linux/arm64",
+    "docker_image": "vllm/vllm-router:v0.1.17",
+    "deprecated": false,
+    "image_manifest_digest": "sha256:9bb911e0dcd2d86352537bc79873b0845411c73c37118063a636e73c8b6e149b",
+    "image_index_digest": "sha256:1128e09f5dc92b201753bc2f306488942d608ec747410f6c207354f0bf377c42"
+  },
+  {
+    "backend": "cpu",
+    "backend_version": "",
+    "original_backend_version": "",
+    "backend_variant": "",
+    "service": "sgl-router",
+    "service_version": "0.1.0",
+    "platform": "linux/amd64",
+    "docker_image": "lmsysorg/sgl-router:v0.1.0",
+    "deprecated": false,
+    "image_manifest_digest": "sha256:907d2519d4224a4d12c19214631b4b56bb8e7717b33cad0a90160a27e3f7c749",
+    "image_index_digest": "sha256:461d547638d07c7f6097d4809823239bc932a58b3af869fb3e2a4f548dee969f"
+  },
+  {
+    "backend": "cpu",
+    "backend_version": "",
+    "original_backend_version": "",
+    "backend_variant": "",
+    "service": "sgl-router",
+    "service_version": "0.1.0",
+    "platform": "linux/arm64",
+    "docker_image": "lmsysorg/sgl-router:v0.1.0",
+    "deprecated": false,
+    "image_manifest_digest": "sha256:672e1ef16f035fd7083e0acfe805e53583a677d0f95b181bacb9c628aeecea2d",
+    "image_index_digest": "sha256:461d547638d07c7f6097d4809823239bc932a58b3af869fb3e2a4f548dee969f"
   }
 ]

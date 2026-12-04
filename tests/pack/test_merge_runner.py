@@ -1,9 +1,7 @@
 """Behavioral tests for pack/merge_runner.sh.
 
-The script decides what lands in the published `runner.py.json`, and its two
-riskiest behaviors are invisible until a release goes wrong: folding a probe
-result onto the dependency names, and refusing to invent entries for a post
-operation. Both are covered here.
+The script decides what lands in the published `runner.py.json`, including
+digest-bound image facts, probed dependencies, and in-place post operations.
 
 The real script is executed against a sandbox workspace, so nothing in the
 repository is written to.
@@ -234,6 +232,19 @@ def _merged(pack: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _published_identity(tmp_path, job=BUILD_JOB):
+    build = json.loads(
+        (
+            tmp_path / "artifacts" / f"builds-{job['platform_tag']}" / "build.json"
+        ).read_text(),
+    )
+    publication = json.loads((tmp_path / "manifests.json").read_text())
+    return {
+        "image_manifest_digest": build["build"]["image_digest"],
+        "image_index_digest": publication["manifests"][job["tag"]],
+    }
+
+
 def _maintenance_workspace(tmp_path, entries):
     pack = _workspace(tmp_path, entries)
     for name in ("merge_runner.sh", "prune_runner.sh", "discard_runner.sh"):
@@ -420,6 +431,35 @@ def test_probed_nothing_installed_stays_an_empty_map(tmp_path):
     assert merged[0]["dependencies"] == {}
 
 
+@pytest.mark.parametrize("operation", ["", "repair"])
+def test_rebuilt_runner_drops_stale_router_verification(tmp_path, operation):
+    bundle = {
+        "name": "vllm-router",
+        "version": "0.1.17",
+        "entrypoint": "/usr/local/bin/vllm-router",
+    }
+    pack = _workspace(tmp_path, [dict(ENTRY, bundles=[bundle])])
+    artifacts = _probe(
+        tmp_path,
+        BUILD_JOB["platform_tag"],
+        {"vllm-router-native": "0.1.18"},
+    )
+    result = _run(pack, [BUILD_JOB], artifacts, operation)
+
+    assert result.returncode == 0, result.stderr
+    row = dict(
+        ENTRY,
+        dependencies={"vllm-router-native": "0.1.18"},
+        **_published_identity(tmp_path),
+        bundles=[],
+    )
+    assert _merged(pack) == [row]
+    fixture = (
+        tmp_path / "tests/gpustack_runner/fixtures/test_list_runners_by_backend.json"
+    )
+    assert json.loads(fixture.read_text()) == [["cuda", {"backend": "cuda"}, [row]]]
+
+
 def test_unprobed_rebuild_fails_without_changing_catalog(tmp_path):
     existing = dict(ENTRY, dependencies={"lmcache": "0.5.4"})
     pack = _workspace(tmp_path, [existing])
@@ -431,21 +471,28 @@ def test_unprobed_rebuild_fails_without_changing_catalog(tmp_path):
 
 @pytest.mark.parametrize("operation", ["", "repair"])
 def test_disabled_collection_removes_old_dependencies(tmp_path, operation):
-    pack = _workspace(tmp_path, [dict(ENTRY, dependencies={"lmcache": "0.5.4"})])
+    old = dict(
+        ENTRY,
+        dependencies={"lmcache": "0.5.4"},
+        image_manifest_digest="sha256:" + "a" * 64,
+        image_index_digest="sha256:" + "b" * 64,
+        bundles=[{"name": "vllm-router", "version": "0.1.17"}],
+    )
+    pack = _workspace(tmp_path, [old])
     artifacts = _publication(tmp_path, [BUILD_JOB], unknown=True)
     result = _run(pack, [BUILD_JOB], artifacts, operation, allow_unknown=True)
     assert result.returncode == 0, result.stderr
-    assert _merged(pack) == [ENTRY]
+    assert _merged(pack) == [dict(ENTRY, **_published_identity(tmp_path))]
 
 
 def test_post_operation_updates_in_place_without_adding(tmp_path):
-    """A post operation may only refresh ``dependencies`` of existing entries."""
+    """A post operation refreshes measured metadata on existing entries."""
     untouched = dict(
         ENTRY,
         service_version="0.28.0",
         docker_image="gpustack/runner:cuda13.0-vllm0.28.0",
     )
-    existing = dict(ENTRY, dependencies={"lmcache": "0.4.3"})
+    existing = dict(ENTRY, dependencies={"lmcache": "0.4.3"}, note="keep")
     pack = _workspace(tmp_path, [existing, untouched])
     dependencies_dir = _probe(
         tmp_path,
@@ -462,9 +509,11 @@ def test_post_operation_updates_in_place_without_adding(tmp_path):
     by_image = {entry["docker_image"]: entry for entry in merged}
     updated = by_image["gpustack/runner:cuda13.0-vllm0.29.0"]
     assert updated["dependencies"] == {"lmcache": "0.5.4", "torch": "2.9.0"}
-    # Every other field of the updated entry, and the other entry as a whole,
-    # must come through byte for byte.
-    assert {k: v for k, v in updated.items() if k != "dependencies"} == ENTRY
+    assert {k: v for k, v in updated.items() if k != "dependencies"} == dict(
+        ENTRY,
+        note="keep",
+        **_published_identity(tmp_path),
+    )
     assert by_image["gpustack/runner:cuda13.0-vllm0.28.0"] == untouched
 
 
@@ -497,7 +546,31 @@ def test_post_operation_requires_exactly_one_existing_row(tmp_path, count):
 
 def test_each_platform_has_its_own_dependencies_and_untouched_rows_survive(tmp_path):
     other = dict(ENTRY, docker_image="gpustack/runner:older", custom="preserved")
-    pack = _workspace(tmp_path, [dict(ENTRY, dependencies={"torch": "old"}), other])
+    role = {
+        "backend": "cpu",
+        "backend_version": "",
+        "original_backend_version": "",
+        "backend_variant": "",
+        "service": "mindie-motor",
+        "service_version": "3.3.0b1",
+        "platform": "linux/amd64",
+        "docker_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1",
+        "image_manifest_digest": "sha256:" + "a" * 64,
+        "role_image": {
+            "programs": [
+                {
+                    "name": "MindIE-Motor",
+                    "version": "3.3.0b1",
+                    "entrypoint": ["python3", "-m", "motor.coordinator.main"],
+                    "ports": [{"name": "management", "count": 1, "inject_to": "files"}],
+                },
+            ],
+        },
+    }
+    pack = _workspace(
+        tmp_path,
+        [dict(ENTRY, dependencies={"torch": "old"}), other, role],
+    )
     arm = dict(
         BUILD_JOB,
         platform="linux/arm64",
@@ -515,6 +588,7 @@ def test_each_platform_has_its_own_dependencies_and_untouched_rows_survive(tmp_p
     assert result.returncode == 0, result.stderr
     merged = _merged(pack)
     assert other in merged
+    assert role in merged
     changed = {
         row["platform"]: row["dependencies"]
         for row in merged
@@ -524,6 +598,33 @@ def test_each_platform_has_its_own_dependencies_and_untouched_rows_survive(tmp_p
         "linux/amd64": {"torch": "2.9.0+amd64"},
         "linux/arm64": {"torch": "2.9.0rc1+arm64", "lmcache": "0.5.4"},
     }
+    actual_by_platform = {
+        row["platform"]: row
+        for row in merged
+        if row["docker_image"] == ENTRY["docker_image"]
+    }
+    for job in (BUILD_JOB, arm):
+        actual = actual_by_platform[job["platform"]]
+        expected = _published_identity(tmp_path, job)
+        assert {key: actual[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize("operation", ["", "repair"])
+def test_catalog_larger_than_linux_argument_limit(tmp_path, operation):
+    history = [
+        dict(ENTRY, docker_image=f"gpustack/runner:older-{i}", notes="a" * 200)
+        for i in range(300)
+    ]
+    entries = [ENTRY, *history]
+    assert len(json.dumps(entries, separators=(",", ":"))) > (128 * 1024)
+    pack = _workspace(tmp_path, entries)
+    artifacts = _probe(tmp_path, BUILD_JOB["platform_tag"], {})
+
+    result = _run(pack, [BUILD_JOB], artifacts, operation)
+
+    assert result.returncode == 0, result.stderr
+    rebuilt = dict(ENTRY, dependencies={}, **_published_identity(tmp_path))
+    assert _merged(pack) == [rebuilt, *history]
 
 
 @pytest.mark.parametrize(

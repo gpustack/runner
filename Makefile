@@ -83,6 +83,7 @@ PACKAGE_TARGET ?= services
 PACKAGE_POST_OPERATION ?=
 PACKAGE_TAG ?= cuda12.4-vllm0.10.0
 PACKAGE_WITH_CACHE ?= true
+PACKAGE_FOR_RELEASE ?= false
 PACKAGE_PUSH ?= false
 PACKAGE_CACHE_PUSH ?= false
 package:
@@ -107,6 +108,7 @@ package:
 	INPUT_POST_OPERATION=$(PACKAGE_POST_OPERATION) \
 	INPUT_TARGET=$(PACKAGE_TARGET) \
 	INPUT_TAG=$(PACKAGE_TAG) \
+	INPUT_FOR_RELEASE=$(PACKAGE_FOR_RELEASE) \
 		source $(SRCDIR)/pack/expand_matrix.sh; \
 	for BUILD_JOB in $$(echo "$${BUILD_JOBS}" | jq -cr '.[]'); do \
 		JOB_BACKEND=$$(echo "$${BUILD_JOB}" | jq -r '.backend'); \
@@ -147,7 +149,7 @@ package:
 			--shm-size 16G \
 			--progress plain \
 			$${JOB_ARGS[@]} \
-			$${JOB_EXTRA_ARGS[@]} \
+			"$${JOB_EXTRA_ARGS[@]}" \
 			$${JOB_LOCATION}; \
 		set +x; \
 	done

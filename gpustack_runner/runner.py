@@ -12,6 +12,15 @@ from dataclasses_json import dataclass_json
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+_ROLE_IMAGE_SERVICES = frozenset(
+    {
+        "mindie-motor",
+        "sgl-router",
+        "sglang-model-gateway",
+        "vllm-router",
+    },
+)
+
 _RE_DOCKER_IMAGE = re.compile(
     r"(?:(?P<prefix>[\w\\.\-]+(?:/[\w\\.\-]+)*)/)?runner:(?P<backend>(Host|cann|corex|cuda|dtk|hggc|maca|musa|rocm))(?P<backend_version>[XY\d\\.]+)(?:-(?P<backend_variant>\w+))?-(?P<service>(vllm|voxbox|mindie|sglang))(?P<service_version>[\w\\.]+)(?:-(?P<suffix>\w+))?",
 )
@@ -224,6 +233,21 @@ class Runner:
     out the same ``Runner`` instances on every call, so an edit corrupts the
     process-wide cache for every future caller.
     """
+    image_manifest_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """The verified manifest digest for this platform."""
+    image_index_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """The verified image index digest for the published tag."""
+    bundles: list[dict[str, Any]] | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """Launch metadata for programs observed in the platform image."""
 
 
 Runners = list[Runner]
@@ -401,9 +425,14 @@ def list_runners(**kwargs) -> Runners | list[dict]:
             data_path = Path(_data_path) if isinstance(_data_path, str) else _data_path
     with data_path.open("r", encoding="utf-8") as f:
         json_list = json.load(f)
-        runners = []
-        for item in json_list:
-            runners.append(Runner.from_dict(item))
+        runners = [
+            Runner.from_dict(item)
+            for item in json_list
+            if not (
+                item.get("backend") == "cpu"
+                and item.get("service") in _ROLE_IMAGE_SERVICES
+            )
+        ]
 
     todict = kwargs.pop("todict", False)
     if not kwargs:
