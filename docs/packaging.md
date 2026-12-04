@@ -63,6 +63,23 @@ tags. Explicit post operations retain their historical platform tags.
 builder named `gpustack` that supports emulation for foreign platforms. Local builds default
 to development tags. Set `PACKAGE_FOR_RELEASE=true` to generate release tags.
 
+## Standalone and bundled Routers
+
+New vLLM Router and native SGLang Router versions are validated per platform
+directly against their upstream container image digests. Role discovery records
+verified artifacts as standalone CPU entries in `gpustack_runner/runner.py.json`.
+GPUStack prefers a standalone image that matches the worker platform and PD recipe.
+See [release automation](release-automation.md#standalone-role-images).
+
+CUDA and CANN vLLM recipes install their existing bundled `vllm-router` wheel.
+SGLang recipes can inherit the older `sglang-router` package from their base
+images. Pack records the installed versions for each platform. Standalone
+Router releases are discovered independently of these engine builds.
+
+To use the old Gateway, select a published image whose dependency metadata
+includes `sglang-router`. For example, use `gpustack/runner:cuda13.0-sglang0.5.22`
+with `python3 -m sglang_router.launch_router` in a custom Router backend.
+
 ## Native per-platform final-image collection by digest
 
 Dependency metadata is collected on the native runner of each platform, from the final image,
