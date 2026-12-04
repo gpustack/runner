@@ -36,6 +36,11 @@ records the measured version and an empty `bundles` list to indicate that a
 standalone launch contract has not been verified in that image. Existing bundle
 records on untouched historical images remain readable.
 
+Discover verifies the official standalone Router executable and required CLI options
+at the upstream platform digest. Single-program Router entries use the outer image
+fields. Multi-program images such as MindIE-Motor carry a `role_image.programs`
+record in the same catalog. Pack preserves standalone records during engine catalog merges.
+
 ## Unknown versus empty dependencies
 
 A missing key, an empty map and a present key mean three different things, and conflating them

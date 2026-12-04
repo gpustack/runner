@@ -132,3 +132,23 @@ Human review and merge precede image production. Maintainers run Pack separately
 `pack/merge_runner.sh` invokes `pack/promote_support.py` after validated collection.
 It promotes `prepared` rows to `published` only when all declared platforms have matching measured coverage.
 See [dependency metadata](dependency-metadata.md) for collection semantics and [packaging](packaging.md) for image production.
+
+## Standalone role images
+
+Role Image Discovery polls vLLM Router, SGLang Router and MindIE-Motor independently. The Router lanes register verified Linux platform images in the catalog. The Motor lane records candidates under `pack/role-image-candidates/`. A Motor tag identifies the engine, chip, base OS and Python variant.
+
+| Discovery source | Validate and promote |
+| --- | --- |
+| vLLM Router | Discover the canonical `v<version>` tag and verify its native executable at each published Linux platform digest before proposing the role catalog entries. |
+| SGLang Router | Discover the canonical `v<version>` tag and verify the native executable and required CLI at each published Linux platform digest. Historical Model Gateway records describe a separate program. |
+| MindIE-Motor | Check Coordinator and KV Conductor independently in the upstream image. Verify P/D engine, chip and KV Events compatibility, then register the verified variant directly. |
+
+Router proposals update `gpustack_runner/runner.py.json` with verified upstream platform images. A platform with no new verified release keeps its existing entries. A Motor proposal updates its observation file for direct verification. Catalog publication remains a separate step after review.
+
+Run **Discover Role Images** from the upstream repository's `main` branch to check for releases between scheduled runs.
+
+New vLLM Router and SGLang Router releases enter the catalog as standalone CPU role images. GPUStack prefers a compatible standalone image when resolving a new deployment. Historical Runner artifacts continue to describe bundled programs.
+
+Discover confirms the Router command, reported version, and required CLI on the target CPU platform. The `cpu` rows for official single-program Routers carry the service, release, platform and manifest digest. GPUStack derives the program identity and command from those rows. For Motor, `backend_variant` keeps the tag suffix after the release to distinguish different engine and chip variants. The Motor `role_image` record carries the versions and commands of Coordinator and KV Conductor. GPUStack's PD recipe records the verified combinations with external engine versions and chips.
+
+The wheel and OTA use the same `runner.py.json`. To test the full catalog in `pre`, point a test GPUStack server's `ota_server_url` at `https://ota.gpustack.ai/pre`. Inference Runner queries select engine rows. Existing entries for historical bundled programs remain available to compatible GPUStack deployments.

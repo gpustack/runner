@@ -1,0 +1,136 @@
+name: Discover Role Images
+
+on:
+  schedule:
+    - cron: "17 13 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discover-role-images
+
+jobs:
+  discover:
+    name: Discover ${{ matrix.source }} ${{ matrix.architecture }}
+    if: github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {source: vllm-router, architecture: amd64, runner: ubuntu-24.04, crane_arch: x86_64, crane_sha256: 5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2d2762d8f1a61b2f095699e}
+          - {source: vllm-router, architecture: arm64, runner: ubuntu-24.04-arm, crane_arch: arm64, crane_sha256: 1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd}
+          - {source: sgl-router, architecture: amd64, runner: ubuntu-24.04, crane_arch: x86_64, crane_sha256: 5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2d2762d8f1a61b2f095699e}
+          - {source: sgl-router, architecture: arm64, runner: ubuntu-24.04-arm, crane_arch: arm64, crane_sha256: 1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd}
+          - {source: mindie-motor, architecture: candidates, runner: ubuntu-24.04, crane_arch: x86_64, crane_sha256: 5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2d2762d8f1a61b2f095699e}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install crane
+        env:
+          CRANE_ARCH: ${{ matrix.crane_arch }}
+          CRANE_SHA256: ${{ matrix.crane_sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/crane.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_${CRANE_ARCH}.tar.gz" \
+            --output "$archive"
+          echo "$CRANE_SHA256  $archive" | sha256sum --check
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" crane
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Discover and verify role images
+        env:
+          ROLE_IMAGE_SOURCE: ${{ matrix.source }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          args=(--source "$ROLE_IMAGE_SOURCE")
+          if [[ "$ROLE_IMAGE_SOURCE" != mindie-motor ]]; then
+            args+=(--platform "linux/$ARCHITECTURE" --verify --require-native)
+          fi
+          python3 pack/discover_role_images.py "${args[@]}" > "$RUNNER_TEMP/$ARCHITECTURE.json"
+      - name: Upload platform result
+        uses: actions/upload-artifact@v4
+        with:
+          name: role-image-${{ matrix.source }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/${{ matrix.architecture }}.json
+          if-no-files-found: error
+
+  propose:
+    name: Propose ${{ matrix.source }} catalog changes
+    needs: discover
+    if: always() && !cancelled() && github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - source: vllm-router
+            title: "feat(catalog): add verified vLLM Router images"
+            review: Review the digest-pinned CPU Router entries and validate the affected PD recipes.
+          - source: sgl-router
+            title: "feat(catalog): add verified SGLang Router images"
+            review: Review the digest-pinned CPU Router entries and validate both tokenizer and no-tokenizer PD modes.
+          - source: mindie-motor
+            title: "chore: update MindIE-Motor image candidates"
+            review: Match the Motor tag to its engine and chip variant and validate Coordinator and KV Conductor before catalog registration.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+      - name: Download successful platform results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: role-image-${{ matrix.source }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/role-image-results
+      - name: Prepare role image proposal
+        id: proposal
+        env:
+          ROLE_IMAGE_SOURCE: ${{ matrix.source }}
+        run: |
+          results="$RUNNER_TEMP/role-image-results"
+          if [[ "$ROLE_IMAGE_SOURCE" == mindie-motor ]]; then
+            if [[ ! -f "$results/candidates.json" ]]; then exit 0; fi
+            path="pack/role-image-candidates/$ROLE_IMAGE_SOURCE.json"
+            mkdir -p pack/role-image-candidates
+            install -m 0644 "$results/candidates.json" "$path"
+          else
+            shopt -s nullglob
+            receipts=("$results/"*.json)
+            if (( ${#receipts[@]} == 0 )); then exit 0; fi
+            python3 pack/discover_role_images.py --source "$ROLE_IMAGE_SOURCE" --merge-catalog "${receipts[@]}"
+            path=gpustack_runner/runner.py.json
+          fi
+          if [[ -n "$(git status --short -- "$path")" ]]; then
+            echo "path=$path" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate pull request token
+        id: token
+        if: steps.proposal.outputs.path != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
+          private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Propose role image update
+        if: steps.proposal.outputs.path != ''
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.token.outputs.token }}
+          branch: automation/role-image-${{ matrix.source }}
+          delete-branch: true
+          signoff: true
+          add-paths: ${{ steps.proposal.outputs.path }}
+          commit-message: ${{ matrix.title }}
+          title: ${{ matrix.title }}
+          body: ${{ matrix.review }}
