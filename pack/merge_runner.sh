@@ -61,55 +61,67 @@ if [[ "${INPUT_CATALOG_REFRESH}" != "true" ]]; then
         --artifacts "${INPUT_DEPENDENCIES_DIR}" \
         --manifests "${INPUT_MANIFESTS_FILE}" \
         "${COLLECTION_OPTIONS[@]}" \
+        --facts-output "${WORK_DIR}/image-facts.json" \
         --output "${WORK_DIR}/dependencies.json"
-    PROBED_DEPENDENCIES="$(cat "${WORK_DIR}/dependencies.json")"
+
+    PROBED_METADATA="${WORK_DIR}/metadata.json"
+    jq -ce \
+        --slurpfile facts "${WORK_DIR}/image-facts.json" \
+        --slurpfile dependencies "${WORK_DIR}/dependencies.json" \
+        'map(.platform_tag as $tag
+             | $facts[0][$tag] as $image
+             | $dependencies[0][$tag] as $packages
+             | if $image == null then error("Missing verified image facts: " + $tag)
+               else {key: $tag,
+                     value: ($image + (if $packages == null then {} else {dependencies: $packages} end))}
+               end)
+         | from_entries' <<<"${INPUT_BUILD_JOBS}" >"${PROBED_METADATA}"
 
     # Review the probed dependencies.
     echo "[INFO] Probed Dependencies:"
-    jq -r '.' <<<"${PROBED_DEPENDENCIES}"
+    jq -r '.' "${WORK_DIR}/dependencies.json"
 fi
 
-# Load existing runners if exists.
-ORIGINAL_RUNNERS="[]"
+# Keep the catalog in a file. A compact catalog can exceed Linux's limit for a
+# single command argument once image facts accumulate across releases.
+ORIGINAL_RUNNERS="${WORK_DIR}/original.json"
 if [[ -f "${OUTPUT_FILE}" ]]; then
-    ORIGINAL_RUNNERS="$(jq -cr '.' "${OUTPUT_FILE}")"
+    cp "${OUTPUT_FILE}" "${ORIGINAL_RUNNERS}"
+else
+    printf '[]\n' >"${ORIGINAL_RUNNERS}"
 fi
 
 if [[ "${INPUT_CATALOG_REFRESH}" == "true" ]]; then
-    MERGED_RUNNERS="${ORIGINAL_RUNNERS}"
+    MERGED_RUNNERS="$(jq -c '.' "${ORIGINAL_RUNNERS}")"
 elif [[ -n "${INPUT_POST_OPERATION}" ]]; then
     # Post operation mode: update in place, never add.
     #
-    # An operation mutates an already released tag, so the only field it may
-    # change is the `dependencies` of the entries already describing those tags.
-    # Its matrix is pruned to just those tags -- building entries from it, the way
-    # the normal path does, would invent entries for tags that were never released
-    # and rewrite the other fields from a non-authoritative source. Nothing is
-    # reconstructed here, so unrelated row fields stay unchanged.
+    # An operation mutates already released tags. Refresh their measured facts
+    # in place and preserve their catalog coordinates and unrelated fields.
 
     # Relate each probe result back to the entry it belongs to.
-    PROBED_ENTRIES="$(echo "${INPUT_BUILD_JOBS}" | jq -cr \
+    PROBED_ENTRIES="${WORK_DIR}/probed.json"
+    jq -c \
         --arg namespace "${INPUT_NAMESPACE}" \
         --arg repository "${INPUT_REPOSITORY}" \
-        --argjson dependencies "${PROBED_DEPENDENCIES}" \
+        --slurpfile metadata "${PROBED_METADATA}" \
         '[.[]
           | {
               platform_tag: .platform_tag,
               platform: .platform,
               docker_image: ($namespace + "/" + $repository + ":" + .tag),
-              dependencies: $dependencies[.platform_tag],
-            }]')"
+              metadata: $metadata[0][.platform_tag],
+            }]' <<<"${INPUT_BUILD_JOBS}" >"${PROBED_ENTRIES}"
 
     # Every changed image must address exactly one existing entry, including
     # explicit unknown results. Unknown removes stale metadata for that image.
-    UNLOCATABLE="$(jq -cn \
-        --argjson probed "${PROBED_ENTRIES}" \
-        --argjson original "${ORIGINAL_RUNNERS}" \
-        '[$probed[]
+    UNLOCATABLE="$(jq -c \
+        --slurpfile probed "${PROBED_ENTRIES}" \
+        '. as $original | [$probed[0][]
           | . as $p
           | . + {matched: ([$original[]
                             | select(.platform == $p.platform and .docker_image == $p.docker_image)] | length)}
-          | select(.matched != 1)]')"
+          | select(.matched != 1)]' "${ORIGINAL_RUNNERS}")"
     if [[ "$(echo "${UNLOCATABLE}" | jq -r 'length')" -ne 0 ]]; then
         echo "[ERROR] Post operation '${INPUT_POST_OPERATION}': $(echo "${UNLOCATABLE}" | jq -r 'length') probed image(s) do not address exactly one existing entry of '${OUTPUT_FILE}'." >&2
         echo "${UNLOCATABLE}" | jq -r '.[] | "[ERROR]   platform_tag=\"\(.platform_tag)\" platform=\"\(.platform)\" docker_image=\"\(.docker_image)\" matched=\(.matched)"' >&2
@@ -117,25 +129,25 @@ elif [[ -n "${INPUT_POST_OPERATION}" ]]; then
         exit 1
     fi
 
-    # Update the addressed entries, and only their `dependencies`.
-    MERGED_RUNNERS="$(jq -cn \
-        --argjson probed "${PROBED_ENTRIES}" \
-        --argjson original "${ORIGINAL_RUNNERS}" \
-        '($probed | INDEX([.platform, .docker_image] | tostring)) as $index
-         | $original
+    # Drop old measurements before applying the verified replacement. A probe
+    # with no bundle evidence or unknown dependencies must not retain old facts.
+    MERGED_RUNNERS="$(jq -c \
+        --slurpfile probed "${PROBED_ENTRIES}" \
+        '($probed[0] | INDEX([.platform, .docker_image] | tostring)) as $index
          | map(($index[[.platform, .docker_image] | tostring]) as $p
                | if $p == null then .
-                 elif $p.dependencies == null then del(.dependencies)
-                 else . + {dependencies: $p.dependencies} end)')"
+                 else del(.dependencies, .image_manifest_digest, .image_index_digest, .bundles) + $p.metadata
+                 end)' "${ORIGINAL_RUNNERS}")"
 
-    echo "[INFO] Updated Runners: $(echo "${PROBED_ENTRIES}" | jq -r 'length') of $(echo "${ORIGINAL_RUNNERS}" | jq -r 'length')"
+    echo "[INFO] Updated Runners: $(jq -r 'length' "${PROBED_ENTRIES}") of $(jq -r 'length' "${ORIGINAL_RUNNERS}")"
 else
     # Construct new runners from the input build jobs.
-    NEW_RUNNERS="$(echo "${INPUT_BUILD_JOBS}" | jq -cr \
+    NEW_RUNNERS="${WORK_DIR}/new.json"
+    jq -c \
         --arg namespace "${INPUT_NAMESPACE}" \
         --arg repository "${INPUT_REPOSITORY}" \
-        --argjson dependencies "${PROBED_DEPENDENCIES}" \
-        '.[] | {
+        --slurpfile metadata "${PROBED_METADATA}" \
+        'map({
             backend: .backend,
             backend_version: .backend_version,
             original_backend_version: .original_backend_version,
@@ -145,14 +157,13 @@ else
             platform: .platform,
             docker_image: ($namespace + "/" + $repository + ":" + .tag),
             deprecated: (.deprecated // false),
-        } + (if $dependencies[.platform_tag] then {dependencies: $dependencies[.platform_tag]} else {} end)' | jq -cs .)"
+        } + $metadata[0][.platform_tag])' <<<"${INPUT_BUILD_JOBS}" >"${NEW_RUNNERS}"
 
     # Replace selected identities; preserve every untouched historical row.
-    MERGED_RUNNERS="$(jq -cn \
-        --argjson new "${NEW_RUNNERS}" \
-        --argjson original "${ORIGINAL_RUNNERS}" \
-        '($new | INDEX([.platform, .docker_image] | tostring)) as $index
-         | $new + [$original[] | select($index[[.platform, .docker_image] | tostring] == null)]')"
+    MERGED_RUNNERS="$(jq -c \
+        --slurpfile new "${NEW_RUNNERS}" \
+        '($new[0] | INDEX([.platform, .docker_image] | tostring)) as $index
+         | $new[0] + [.[] | select($index[[.platform, .docker_image] | tostring] == null)]' "${ORIGINAL_RUNNERS}")"
 fi
 
 if [[ -z "${INPUT_POST_OPERATION}" ]]; then

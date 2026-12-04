@@ -1095,6 +1095,44 @@ def test_publish_uses_package_digests_and_rechecks_published_tag(
         collector.catalog_dependencies(context, MAPPING, directory, published)
 
 
+@pytest.mark.parametrize("package", ["vllm-router-native", "sgl-router"])
+def test_catalog_marks_inherited_router_without_promoting_it(
+    publication,
+    monkeypatch,
+    package,
+):
+    context, directory = publication
+    first, second = context["matrix"]["build_jobs"]
+    first_key, second_key = [job["platform_tag"] for job in (first, second)]
+    receipt_file = directory / f"dependencies-{first_key}" / "receipt.json"
+    receipt = json.loads(receipt_file.read_text())
+    receipt["distributions"][package] = "0.1.18"
+    receipt_file.write_text(json.dumps(receipt))
+    published = {
+        "invocation": context["invocation"],
+        "manifests": {first["tag"]: DIGEST},
+    }
+    monkeypatch.setattr(collector, "inspect_manifest", lambda _ref, _builds: DIGEST)
+    facts = {}
+    dependencies = collector.catalog_dependencies(
+        context,
+        MAPPING,
+        directory,
+        published,
+        facts=facts,
+    )
+    assert dependencies[first_key][package] == "0.1.18"
+    assert facts[first_key] == {
+        "image_manifest_digest": "sha256:" + "1" * 64,
+        "image_index_digest": DIGEST,
+        "bundles": [],
+    }
+    assert facts[second_key] == {
+        "image_manifest_digest": "sha256:" + "2" * 64,
+        "image_index_digest": DIGEST,
+    }
+
+
 def test_context_accepts_actual_expanded_matrix_order(tmp_path):
     output = tmp_path / "outputs"
     subprocess.run(
