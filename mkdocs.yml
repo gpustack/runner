@@ -47,6 +47,8 @@ nav:
   - Overview: index.md
   - Supported runners: supported-runners.md
   - Support records: support-records.md
+  - Supported routers: supported-routers.md
+  - Router support records: router-support-records.md
   - Packaging: packaging.md
   - Dependency metadata: dependency-metadata.md
   - Release automation: release-automation.md

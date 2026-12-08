@@ -301,6 +301,39 @@ def test_repository_matrix_expands_every_supported_pair(tmp_path, service):
     } == expected
 
 
+@pytest.mark.parametrize(
+    "service, backends, standalone_version_arg, standalone_source",
+    [
+        ("vllm", ("cuda", "cann"), None, "vllm/vllm-router:"),
+        ("sglang", ("cuda", "cann", "rocm"), "SGL_ROUTER_VERSION", "sgl-router=="),
+    ],
+)
+def test_engine_builds_keep_bundled_routers_independent_of_standalone_releases(
+    tmp_path,
+    service,
+    backends,
+    standalone_version_arg,
+    standalone_source,
+):
+    result, output = _expand(PACK_DIR, tmp_path, service=service)
+    assert result.returncode == 0, result.stderr
+
+    jobs = output["build_jobs"]
+    assert set(backends) <= {job["backend"] for job in jobs}
+    for backend in backends:
+        recipe = _resolve(PACK_DIR, backend=backend, service=service)
+        assert recipe.returncode == 0, recipe.stderr
+        dockerfile = Path(recipe.stdout.strip())
+        instructions = dockerfile.read_text(encoding="utf-8")
+        assert standalone_source not in instructions
+        if service == "vllm":
+            assert _dockerfile_arg_defaults(dockerfile)["VLLM_ROUTER_VERSION"]
+            assert instructions.count("vllm-router==${VLLM_ROUTER_VERSION}") == 1
+            assert "VLLM_LEGACY_ROUTER_VERSION" not in instructions
+        else:
+            assert standalone_version_arg not in _dockerfile_arg_defaults(dockerfile)
+
+
 def test_rocm_vllm_matrix_expansion_matches_rules(tmp_path):
     defaults = _dockerfile_arg_defaults(PACK_DIR / "rocm" / "Dockerfile.vllm")
     rocm_rules = [

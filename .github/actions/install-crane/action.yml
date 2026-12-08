@@ -1,0 +1,33 @@
+name: Install crane
+description: Download, verify SHA-256, and install pinned crane v0.21.9
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify crane
+      shell: bash
+      run: |
+        set -euo pipefail
+        machine="$(uname -m)"
+        case "$machine" in
+          x86_64|amd64)
+            crane_arch="x86_64"
+            crane_sha256="5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2c2762d8f1a61b2f095699e"
+            ;;
+          aarch64|arm64)
+            crane_arch="arm64"
+            crane_sha256="1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd"
+            ;;
+          *)
+            echo "::error::Unsupported architecture for crane: $machine" >&2
+            exit 1
+            ;;
+        esac
+
+        archive="$RUNNER_TEMP/crane.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_${crane_arch}.tar.gz" \
+          --output "$archive"
+        echo "${crane_sha256}  ${archive}" | sha256sum --check
+        tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" crane
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"

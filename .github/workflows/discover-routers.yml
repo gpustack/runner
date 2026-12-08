@@ -1,0 +1,218 @@
+name: Discover Routers
+
+on:
+  schedule:
+    - cron: "17 13 * * 0"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Optional router source to run (default: all)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - vllm-router
+          - sgl-router
+          - mindie-motor
+      version:
+        description: "Optional exact release version to discover/backfill (e.g. 0.1.18); requires a single source"
+        required: false
+        default: ""
+        type: string
+      min_version:
+        description: "Optional minimum version floor override for a single source (defaults: vllm-router>=0.1.17, sgl-router>=0.1.0, mindie-motor>=3.3.0b1)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discover-routers
+
+jobs:
+  inputs:
+    name: Validate inputs
+    if: github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a single source for version selection
+        env:
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_MIN_VERSION: ${{ inputs.min_version }}
+        run: |
+          # Router and MindIE-Motor releases use unrelated version lines.
+          if [[ "$INPUT_SOURCE" == "all" && ( -n "$INPUT_VERSION" || -n "$INPUT_MIN_VERSION" ) ]]; then
+            echo "::error::version and min_version require a single source, not all."
+            exit 1
+          fi
+
+  discover:
+    name: Discover ${{ matrix.source }} ${{ matrix.architecture }}
+    needs: inputs
+    if: github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.CI_DOCKERHUB_USERNAME || 'gpustack' }}
+      DOCKERHUB_PASSWORD: ${{ secrets.CI_DOCKERHUB_PASSWORD }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {source: vllm-router, architecture: amd64, runner: ubuntu-24.04}
+          - {source: vllm-router, architecture: arm64, runner: ubuntu-24.04-arm}
+          - {source: sgl-router, architecture: amd64, runner: ubuntu-24.04}
+          - {source: sgl-router, architecture: arm64, runner: ubuntu-24.04-arm}
+          - {source: mindie-motor, architecture: candidates, runner: ubuntu-24.04}
+    steps:
+      - name: Checkout
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install crane
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        uses: ./.github/actions/install-crane
+      - name: Install Python dependencies
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          python3 -c 'import packaging.version'
+      - name: Login to Docker Hub
+        if: ${{ (!inputs.source || inputs.source == 'all' || inputs.source == matrix.source) && matrix.source != 'mindie-motor' && env.DOCKERHUB_PASSWORD != '' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_PASSWORD }}
+      - name: Discover and verify router images
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        env:
+          ROUTER_SOURCE: ${{ matrix.source }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_MIN_VERSION: ${{ inputs.min_version }}
+        run: |
+          args=(--source "$ROUTER_SOURCE")
+          if [[ "$ROUTER_SOURCE" != mindie-motor ]]; then
+            args+=(--platform "linux/$ARCHITECTURE" --verify --require-native)
+          fi
+          if [[ -n "$INPUT_VERSION" ]]; then
+            args+=(--version "$INPUT_VERSION")
+          elif [[ -n "$INPUT_MIN_VERSION" ]]; then
+            args+=(--min-version "$INPUT_MIN_VERSION")
+          fi
+          python3 pack/discover_role_images.py "${args[@]}" > "$RUNNER_TEMP/$ARCHITECTURE.json"
+      - name: Upload platform result
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: router-discovery-${{ matrix.source }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/${{ matrix.architecture }}.json
+          if-no-files-found: error
+
+  prepare:
+    name: Prepare ${{ matrix.source }} candidates
+    needs: [inputs, discover]
+    # Run after partial discovery failures, but never after rejected inputs.
+    if: always() && !cancelled() && needs.inputs.result == 'success' && github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - source: vllm-router
+            title: "chore(router): prepare verified vLLM Router candidates"
+            review: "Stage 1 Prepare PR: review the digest-pinned vLLM Router candidates and prepared support records. Merging this PR triggers Promote Routers to dispatch mirror sync; once the mirrored images verify, promotion opens the Publish PR (on the next scheduled or manual run if sync is still in progress)."
+          - source: sgl-router
+            title: "chore(router): prepare verified SGLang Router candidates"
+            review: "Stage 1 Prepare PR: review the digest-pinned SGLang Router candidates and prepared support records. Merging this PR triggers Promote Routers to dispatch mirror sync; once the mirrored images verify, promotion opens the Publish PR (on the next scheduled or manual run if sync is still in progress)."
+          - source: mindie-motor
+            title: "chore(router): prepare MindIE-Motor candidates"
+            review: "Stage 1 Prepare PR: review discovered MindIE-Motor tags, verify Coordinator and KV Conductor compatibility, populate role_image.programs in pack/router-candidates.json, and trigger Promote Routers manually after hardware validation."
+    steps:
+      - name: Checkout
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+      - name: Download successful discovery results
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: router-discovery-${{ matrix.source }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/router-discovery-results
+      - name: Install Python dependencies
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          python3 -c 'import packaging.version'
+      - name: Prepare candidate records
+        id: prepare
+        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
+        env:
+          ROUTER_SOURCE: ${{ matrix.source }}
+        run: |
+          results="$RUNNER_TEMP/router-discovery-results"
+          receipts=()
+          if [[ "$ROUTER_SOURCE" == mindie-motor ]]; then
+            if [[ -f "$results/candidates.json" ]]; then
+              receipts+=("$results/candidates.json")
+            fi
+          else
+            for arch in amd64 arm64; do
+              if [[ -f "$results/$arch.json" ]]; then
+                receipts+=("$results/$arch.json")
+              else
+                echo "::warning::Partial $ROUTER_SOURCE discovery: missing $arch receipt."
+              fi
+            done
+          fi
+          if [[ "${#receipts[@]}" -eq 0 ]]; then
+            echo "Skipping $ROUTER_SOURCE prepare: no discovery receipts available."
+            exit 0
+          fi
+          python3 pack/discover_role_images.py \
+            --source "$ROUTER_SOURCE" \
+            --prepare-candidates "${receipts[@]}"
+          if [[ -n "$(git status --short -- gpustack_runner/router.py.json)" ]]; then
+            echo "::error::Stage 1 prepare must never modify gpustack_runner/router.py.json." >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --short -- pack/router-candidates.json docs/router-support-records.md docs/supported-routers.md)" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate pull request token
+        id: token
+        if: steps.prepare.outputs.changed == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
+          private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open Prepare PR
+        if: steps.prepare.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.token.outputs.token }}
+          branch: automation/router-prepare-${{ matrix.source }}
+          delete-branch: true
+          signoff: true
+          add-paths: |
+            pack/router-candidates.json
+            docs/router-support-records.md
+            docs/supported-routers.md
+          commit-message: ${{ matrix.title }}
+          title: ${{ matrix.title }}
+          body: ${{ matrix.review }}

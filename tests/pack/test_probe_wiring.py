@@ -170,10 +170,14 @@ def pack_workflow():
 
 @pytest.mark.parametrize(
     "path",
-    [PACK_DIR / "cuda/Dockerfile.vllm", *HISTORICAL_PROBE_RECIPES],
+    [
+        PACK_DIR / "cuda/Dockerfile.vllm",
+        PACK_DIR / "cann/Dockerfile.vllm",
+        *HISTORICAL_PROBE_RECIPES,
+    ],
     ids=_rel,
 )
-def test_workflow_shared_context_is_only_for_historical_operations(
+def test_workflow_supplies_the_selected_recipe_build_contexts(
     tmp_path,
     pack_workflow,
     path,

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -617,6 +618,62 @@ def test_list_runners_rejects_unknown_keys():
         list_runners(unknown_key="whatever")
 
 
+def test_list_runners_keeps_cpu_inference_runners(tmp_path):
+    engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
+    cpu_engine = {
+        "backend": "cpu",
+        "backend_version": "",
+        "original_backend_version": "",
+        "backend_variant": "",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cpu-vllm0.34.0",
+        "deprecated": False,
+    }
+    catalog = tmp_path / "runner.py.json"
+    catalog.write_text(
+        json.dumps([engine, cpu_engine]),
+        encoding="utf-8",
+    )
+
+    assert list_runners(data_path=catalog, todict=True) == [engine, cpu_engine]
+    assert list_runners(data_path=catalog, backend="cpu", todict=True) == [cpu_engine]
+    assert [runner.backend for runner in list_backend_runners(data_path=catalog)] == [
+        "cpu",
+        "cuda",
+    ]
+
+
+def test_bundled_runner_catalog_excludes_standalone_routers():
+    runners = list_runners()
+    assert runners
+    assert all(
+        r.service not in {"vllm-router", "sgl-router", "mindie-motor"} for r in runners
+    )
+
+
+def test_list_runners_preserves_verified_image_and_program_facts(tmp_path):
+    engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
+    engine.update(
+        image_manifest_digest="sha256:" + "1" * 64,
+        image_index_digest="sha256:" + "2" * 64,
+        bundles=[
+            {
+                "name": "vllm-router",
+                "version": "0.1.18",
+                "entrypoint": "/usr/local/bin/vllm-router",
+            },
+        ],
+    )
+    catalog = tmp_path / "runner.py.json"
+    catalog.write_text(json.dumps([engine]), encoding="utf-8")
+
+    [runner] = list_runners(data_path=catalog)
+    assert runner.to_dict() == engine
+    assert list_runners(data_path=catalog, todict=True) == [engine]
+
+
 def test_runner_dependencies_is_optional():
     """
     An entry predating dependency probing keeps the field unset, and it must
@@ -635,7 +692,7 @@ def test_runner_dependencies_is_optional():
     }
     runner = Runner.from_dict(item)
     assert runner.dependencies is None
-    assert "dependencies" not in runner.to_dict()
+    assert runner.to_dict() == item
 
 
 def test_bundled_catalog_omits_absent_dependencies():
@@ -753,3 +810,97 @@ def test_build_runners_preserves_platform_dependencies(builder, dependencies):
         assert "dependencies" not in actual
     else:
         assert actual["dependencies"] == dependencies
+
+
+def test_platformed_runner_defaults_optional_metadata_to_none():
+    runner = ServicePlatformedRunner(platform="linux/arm64", docker_image="image")
+    assert runner.image_manifest_digest is None
+    assert runner.image_index_digest is None
+    assert runner.bundles is None
+    serialized = runner.to_dict()
+    assert "image_manifest_digest" not in serialized
+    assert "image_index_digest" not in serialized
+    assert "bundles" not in serialized
+
+
+@pytest.mark.parametrize("builder", [build_backend_runners, build_service_runners])
+@pytest.mark.parametrize(
+    "bundles",
+    [
+        None,
+        [],
+        [
+            {
+                "name": "vllm-router",
+                "version": "0.1.18",
+                "entrypoint": "/usr/local/bin/vllm-router",
+            },
+        ],
+    ],
+)
+def test_build_runners_propagates_digests_and_bundles(builder, bundles):
+    manifest_digest = "sha256:" + "1" * 64
+    index_digest = "sha256:" + "2" * 64
+    runners = [
+        Runner(
+            backend="cuda",
+            backend_version="13.0",
+            original_backend_version="13.0.2",
+            backend_variant="",
+            service="vllm",
+            service_version="0.29.0",
+            platform="linux/arm64",
+            docker_image="gpustack/runner:cuda13.0-vllm0.29.0",
+            image_manifest_digest=manifest_digest,
+            image_index_digest=index_digest,
+            bundles=bundles,
+        ),
+        Runner(
+            backend="cuda",
+            backend_version="13.0",
+            original_backend_version="13.0.2",
+            backend_variant="",
+            service="vllm",
+            service_version="0.29.0",
+            platform="linux/amd64",
+            docker_image="gpustack/runner:cuda13.0-vllm0.29.0",
+        ),
+    ]
+
+    grouped = builder(runners)
+    if builder is build_backend_runners:
+        platform_objs = (
+            grouped[0].versions[0].variants[0].services[0].versions[0].platforms
+        )
+    else:
+        platform_objs = (
+            grouped[0].versions[0].backends[0].versions[0].variants[0].platforms
+        )
+    by_platform = {row.platform: row for row in platform_objs}
+    assert by_platform["linux/arm64"].image_manifest_digest == manifest_digest
+    assert by_platform["linux/arm64"].image_index_digest == index_digest
+    assert by_platform["linux/arm64"].bundles == bundles
+    assert by_platform["linux/amd64"].image_manifest_digest is None
+    assert by_platform["linux/amd64"].image_index_digest is None
+    assert by_platform["linux/amd64"].bundles is None
+
+    serialized = builder(runners, todict=True)
+    if builder is build_backend_runners:
+        rows = serialized[0]["versions"][0]["variants"][0]["services"][0]["versions"][
+            0
+        ]["platforms"]
+    else:
+        rows = serialized[0]["versions"][0]["backends"][0]["versions"][0]["variants"][
+            0
+        ]["platforms"]
+    arm = next(row for row in rows if row["platform"] == "linux/arm64")
+    amd = next(row for row in rows if row["platform"] == "linux/amd64")
+    assert arm["image_manifest_digest"] == manifest_digest
+    assert arm["image_index_digest"] == index_digest
+    if bundles is None:
+        assert "bundles" not in arm
+    else:
+        assert arm["bundles"] == bundles
+    assert "image_manifest_digest" not in amd
+    assert "image_index_digest" not in amd
+    assert "bundles" not in amd

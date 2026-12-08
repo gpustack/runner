@@ -132,3 +132,31 @@ Human review and merge precede image production. Maintainers run Pack separately
 `pack/merge_runner.sh` invokes `pack/promote_support.py` after validated collection.
 It promotes `prepared` rows to `published` only when all declared platforms have matching measured coverage.
 See [dependency metadata](dependency-metadata.md) for collection semantics and [packaging](packaging.md) for image production.
+
+## Standalone router images
+
+Standalone CPU router and MindIE-Motor images are cataloged separately from inference runners in `gpustack_runner/router.py.json` and follow a two-stage `prepared -> published` lifecycle:
+
+1. **Stage 1 — Discover & Prepare (`.github/workflows/discover-routers.yml`)**: runs weekly (or by manual dispatch with optional `source`, `version`, and `min_version`) to inspect upstream vLLM Router, SGLang Router, and MindIE-Motor tags.
+   - Default minimum version floors (`MIN_VERSIONS` in `pack/discover_role_images.py`) start clean-slate discovery at `vllm-router >= 0.1.17`, `sgl-router >= 0.1.0`, and `mindie-motor >= 3.3.0b1`. Pass `min_version` (or `--min-version`) to override the floor, or `version` (or `--version`) to target an exact release. Both inputs require a single `source`, because router and MindIE-Motor releases use unrelated version lines.
+   - `vllm-router` and `sgl-router` run native `linux/amd64` and `linux/arm64` CLI verification against the immutable platform digest. Only the canonical `v<version>` tag is verified; architecture-suffixed tags such as `v0.1.18-x86_64` are ignored. Single-platform failures record partial coverage without blocking other sources, and the release stays `prepared` (no mirror sync, no publication) until both platforms verify.
+   - `mindie-motor` records discovered SWR tags and parsed `motor` engine/chip metadata.
+   - Opens a **Prepare PR** updating `pack/router-candidates.json`, adding `prepared` rows to [Router support records](router-support-records.md), and regenerating [Supported routers](supported-routers.md). Stage 1 never modifies `gpustack_runner/router.py.json`.
+2. **Stage 2 — Mirror & Promote (`.github/workflows/promote-routers.yml`)**: acts as the pre-publish mirror gate. Runs when a Prepare PR merges to `main`, on a daily schedule, or via manual `workflow_dispatch` (used by maintainers after hardware validation of MindIE-Motor and populating `role_image.programs`).
+   - Scans `prepared` rows and checks target mirror registries (Docker Hub, Quay.io, and SWR; MindIE-Motor already originates on SWR and mirrors to Docker Hub and Quay.io) by verifying actual mirrored digests against `pack/router-candidates.json`.
+   - For any missing or mismatched mirror, dispatches `gpustack/.github` (`sync-third-party-images`) with digest-pinned `upstream:tag@digest` references and a `correlation_id`.
+   - A sync dispatched by a run cannot finish within that run, so its candidates promote on the next scheduled or manual run. Each pending reference is reported as a notice when this run dispatched it, or as a warning otherwise.
+   - A mirror tag that exists with a different digest fails the run: mirror sync never overwrites it, so retries cannot converge.
+   - Router candidates missing a required platform are listed as `incomplete_platforms` and are neither mirrored nor published.
+   - Once every declared platform passes digest verification across all target registries, opens a **Publish PR** updating `gpustack_runner/router.py.json`, promoting the record from `prepared` to `published` in [Router support records](router-support-records.md), and refreshing [Supported routers](supported-routers.md).
+3. **Stage 3 — OTA Pre Announce (`.github/workflows/ota-pre.yml`)**: runs on pushes to `main` touching `gpustack_runner/runner.py.json` or `gpustack_runner/router.py.json` (and on manual `workflow_dispatch`). Its `announce` job dispatches `source-changed` to `gpustack/gpustack-ota` independently, while `verify-mirrored-routers` runs as an independent post-merge safety check / alert (`--verify-mirrored-catalog`) whenever `gpustack_runner/router.py.json` changed in the push (or on `workflow_dispatch`) without blocking OTA announcements.
+
+| Discovery source | Validate and promote |
+| --- | --- |
+| vLLM Router | Discover the canonical `v<version>` tag, verify the native executable and required CLI at each Linux platform digest, mirror to Docker Hub, Quay.io, and SWR, and promote to `gpustack_runner/router.py.json`. |
+| SGLang Router | Discover the canonical `v<version>` tag, verify the native executable and required CLI at each Linux platform digest, mirror to Docker Hub, Quay.io, and SWR, and promote to `gpustack_runner/router.py.json`. Historical Model Gateway records describe a separate program. |
+| MindIE-Motor | Discover upstream SWR tags into `pack/router-candidates.json` as `prepared`. Maintainers verify Coordinator and KV Conductor compatibility, populate `role_image.programs`, and trigger `Promote Routers` to mirror to Docker Hub and Quay.io and publish to `gpustack_runner/router.py.json`. |
+
+From a clean-slate catalog, Router verification checks all stable releases at or above each source's `MIN_VERSIONS` floor (newest to oldest) so initial discovery captures every supported release. Once a Router has at least one cataloged or prepared release for a platform, verification checks all unrecorded stable releases newer than the oldest known version (or at or above an explicit `--min-version` override) so intermediate releases and backport patches are not skipped. Registry or verification failures for individual tags are logged and leave other candidates eligible for verification.
+
+The wheel and OTA publish `gpustack_runner/runner.py.json` and `gpustack_runner/router.py.json` independently. To test both catalogs in `pre`, point a test GPUStack server's `ota_server_url` at `https://ota.gpustack.ai/pre`. Inference Runner queries (`list_runners`) read only `runner.py.json`; Router queries (`list_routers`) read `router.py.json`.

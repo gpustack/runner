@@ -14,6 +14,7 @@ Pack uses ``freeze`` to bind the repository, build jobs and manifest jobs.
 ``collect-record`` produces dependencies-<job>/receipt.json on the native runner.
 ``publish`` validates the complete artifact set before creating digest-based manifests.
 ``catalog`` rechecks the published manifests and folds only validated distributions.
+With ``--facts-output`` it also writes the verified per-platform image facts.
 Both commands read the frozen context and mapping, not an artifact-derived matrix.
 
 Partial reruns retain the frozen invocation and select the authoritative attempt
@@ -369,7 +370,11 @@ def run_image(image_ref, platform, backend, service, mapping, timeout) -> dict:
             message = f"{execution_error(error)}; container cleanup failed: {execution_error(cleanup_error)}"
             raise RuntimeError(message) from cleanup_error
         raise
-    return json.loads(stdout)
+    result = json.loads(stdout)
+    if not isinstance(result, dict):
+        message = "invalid dependency probe output"
+        raise TypeError(message)
+    return result
 
 
 def collect(
@@ -724,6 +729,7 @@ def catalog_dependencies(
     published,
     *,
     allow_unknown=False,
+    facts: dict[str, dict] | None = None,
 ) -> dict:
     receipts = validate_artifacts(
         context,
@@ -738,6 +744,7 @@ def catalog_dependencies(
         message = "stale or incomplete published manifests"
         raise ValueError(message)
     builds = {receipt["build"]["job"]: receipt["build"] for receipt in receipts}
+    identities = {}
     for tag, jobs in matrix["manifest_jobs"].items():
         actual = inspect_manifest(
             f"{matrix['repository']}:{tag}",
@@ -746,11 +753,23 @@ def catalog_dependencies(
         if actual != published["manifests"][tag]:
             message = f"published tag changed before catalog replacement: {tag}"
             raise ValueError(message)
-    return {
+        for job in jobs:
+            identities[job] = {
+                "image_manifest_digest": builds[job]["image_digest"],
+                "image_index_digest": actual,
+            }
+    dependencies = {
         receipt["build"]["job"]: fold_dependencies(receipt["distributions"], mapping)
         for receipt in receipts
         if receipt["status"] == "succeeded"
     }
+    if facts is not None:
+        for job, packages in dependencies.items():
+            if {"vllm-router-native", "sgl-router"} & packages.keys():
+                # An installed version alone is not verified launch evidence.
+                identities[job]["bundles"] = []
+        facts.update(identities)
+    return dependencies
 
 
 def main() -> int:
@@ -782,6 +801,7 @@ def main() -> int:
     catalog_parser = commands.add_parser("catalog")
     catalog_parser.add_argument("--manifests", type=Path, required=True)
     catalog_parser.add_argument("--allow-unknown", action="store_true")
+    catalog_parser.add_argument("--facts-output", type=Path)
     for subparser in (publish_parser, catalog_parser):
         subparser.add_argument("--artifacts", type=Path, required=True)
     for subparser in (record_parser, job_parser, publish_parser, catalog_parser):
@@ -863,16 +883,26 @@ def publication_command(args) -> dict:
     if args.command == "collect-record":
         expected = validate_context(context, mapping)
         build = validate_record(context, expected, read_json(args.build))
-        return collect(context["invocation"], build, mapping, timeout=args.timeout)
+        return collect(
+            context["invocation"],
+            build,
+            mapping,
+            timeout=args.timeout,
+        )
     if args.command == "publish":
         return publish_manifests(context, mapping, args.artifacts)
-    return catalog_dependencies(
+    facts = {} if args.facts_output is not None else None
+    dependencies = catalog_dependencies(
         context,
         mapping,
         args.artifacts,
         read_json(args.manifests),
         allow_unknown=args.allow_unknown,
+        facts=facts,
     )
+    if args.facts_output is not None:
+        write_json(args.facts_output, facts)
+    return dependencies
 
 
 if __name__ == "__main__":

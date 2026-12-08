@@ -1,0 +1,215 @@
+name: Promote Routers
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'pack/router-candidates.json'
+      - 'docs/router-support-records.md'
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Router sources to mirror and promote (auto = vllm-router + sgl-router)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - all
+          - vllm-router
+          - sgl-router
+          - mindie-motor
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-routers
+
+jobs:
+  promote:
+    name: Mirror and promote prepared routers
+    if: github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.CI_DOCKERHUB_USERNAME || 'gpustack' }}
+      DOCKERHUB_PASSWORD: ${{ secrets.CI_DOCKERHUB_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+
+      - name: Install crane
+        uses: ./.github/actions/install-crane
+
+      - name: Install Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          python3 -c 'import packaging.version'
+
+      - name: Login to Docker Hub
+        if: ${{ env.DOCKERHUB_PASSWORD != '' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_PASSWORD }}
+
+      - name: Check missing mirror targets
+        id: missing
+        env:
+          INPUT_SOURCE: ${{ inputs.source || 'auto' }}
+        run: |
+          router_images=""
+          motor_images=""
+          if [[ "$INPUT_SOURCE" == "auto" || "$INPUT_SOURCE" == "all" ]]; then
+            router_images="$(python3 pack/discover_role_images.py --missing-mirror-sources)"
+          elif [[ "$INPUT_SOURCE" != "mindie-motor" ]]; then
+            router_images="$(python3 pack/discover_role_images.py --source "$INPUT_SOURCE" --missing-mirror-sources)"
+          fi
+          if [[ "$INPUT_SOURCE" == "mindie-motor" || "$INPUT_SOURCE" == "all" ]]; then
+            motor_images="$(python3 pack/discover_role_images.py --source mindie-motor --missing-mirror-sources)"
+          fi
+          echo "router_images=$router_images" >> "$GITHUB_OUTPUT"
+          echo "motor_images=$motor_images" >> "$GITHUB_OUTPUT"
+          if [[ -n "$router_images" ]]; then
+            echo "Missing router mirrors (Docker Hub / Quay / SWR): $router_images"
+          fi
+          if [[ -n "$motor_images" ]]; then
+            echo "Missing MindIE-Motor mirrors (Docker Hub / Quay): $motor_images"
+          fi
+
+      - name: Generate mirror dispatch token
+        id: mirror_token
+        if: steps.missing.outputs.router_images != '' || steps.missing.outputs.motor_images != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
+          private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
+          owner: gpustack
+          repositories: .github
+          permission-contents: write
+
+      - name: Dispatch third-party mirror sync for routers
+        if: steps.missing.outputs.router_images != ''
+        env:
+          GH_TOKEN: ${{ steps.mirror_token.outputs.token }}
+          MISSING_IMAGES: ${{ steps.missing.outputs.router_images }}
+          CORRELATION_ID: runner-promote-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          jq -n \
+            --arg images "$MISSING_IMAGES" \
+            --arg correlation_id "$CORRELATION_ID" \
+            '{
+              event_type: "sync-third-party-images",
+              client_payload: {
+                images: $images,
+                mirrored: true,
+                to_dockerhub: true,
+                to_quay: true,
+                to_swr: true,
+                correlation_id: $correlation_id
+              }
+            }' | gh api repos/gpustack/.github/dispatches --input -
+
+      - name: Dispatch third-party mirror sync for MindIE-Motor
+        if: steps.missing.outputs.motor_images != ''
+        env:
+          GH_TOKEN: ${{ steps.mirror_token.outputs.token }}
+          MISSING_IMAGES: ${{ steps.missing.outputs.motor_images }}
+          CORRELATION_ID: runner-promote-motor-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          jq -n \
+            --arg images "$MISSING_IMAGES" \
+            --arg correlation_id "$CORRELATION_ID" \
+            '{
+              event_type: "sync-third-party-images",
+              client_payload: {
+                images: $images,
+                mirrored: true,
+                to_dockerhub: true,
+                to_quay: true,
+                to_swr: false,
+                correlation_id: $correlation_id
+              }
+            }' | gh api repos/gpustack/.github/dispatches --input -
+
+      - name: Promote mirrored candidates to router.py.json
+        id: promote
+        env:
+          INPUT_SOURCE: ${{ inputs.source || 'auto' }}
+          DISPATCHED_ROUTER_IMAGES: ${{ steps.missing.outputs.router_images }}
+          DISPATCHED_MOTOR_IMAGES: ${{ steps.missing.outputs.motor_images }}
+        run: |
+          set -euo pipefail
+          args=(--promote-candidates)
+          if [[ "$INPUT_SOURCE" == "all" ]]; then
+            args+=(--include-motor)
+          elif [[ "$INPUT_SOURCE" != "auto" ]]; then
+            args+=(--source "$INPUT_SOURCE")
+          fi
+          result="$RUNNER_TEMP/promote-result.json"
+          python3 pack/discover_role_images.py "${args[@]}" > "$result"
+          cat "$result"
+          if [[ -n "$(git status --short -- gpustack_runner/router.py.json docs/router-support-records.md docs/supported-routers.md)" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Report every pending reference, not only when nothing was promoted.
+          # A sync dispatched by this run cannot have finished yet, so those
+          # references are expected to promote on a later run.
+          dispatched=",${DISPATCHED_ROUTER_IMAGES},${DISPATCHED_MOTOR_IMAGES},"
+          while IFS= read -r reference; do
+            [[ -n "$reference" ]] || continue
+            if [[ "$dispatched" == *",${reference},"* ]]; then
+              echo "::notice::Mirror sync dispatched for ${reference}; a later run promotes it once the mirrors verify."
+            else
+              echo "::warning::Mirror still pending for ${reference} without a new dispatch. Check gpustack/.github sync-third-party-images runs."
+            fi
+          done < <(jq -r '.pending_mirrors[]' "$result")
+          while IFS= read -r incomplete; do
+            [[ -n "$incomplete" ]] || continue
+            echo "::notice::Waiting for every platform before mirroring or publishing ${incomplete}."
+          done < <(jq -r '.incomplete_platforms[]' "$result")
+          conflicts="$(jq -r '.mirror_conflicts | join(",")' "$result")"
+          echo "conflicts=$conflicts" >> "$GITHUB_OUTPUT"
+
+      - name: Generate pull request token
+        id: pr_token
+        if: steps.promote.outputs.changed == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
+          private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open Publish PR
+        if: steps.promote.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.pr_token.outputs.token }}
+          branch: automation/router-publish
+          delete-branch: true
+          signoff: true
+          add-paths: |
+            gpustack_runner/router.py.json
+            docs/router-support-records.md
+            docs/supported-routers.md
+          commit-message: "feat(router): publish verified mirrored routers"
+          title: "feat(router): publish verified mirrored routers"
+          body: "Stage 2 Publish PR: all declared platforms have been verified against target mirror registries by digest, added to gpustack_runner/router.py.json, and promoted from prepared to published in docs/router-support-records.md."
+
+      - name: Fail on mirror tag conflicts
+        if: steps.promote.outputs.conflicts != ''
+        env:
+          CONFLICTS: ${{ steps.promote.outputs.conflicts }}
+        run: |
+          # Mirror sync never overwrites a differing tag, so these never converge.
+          echo "::error::Mirror tags exist with digests that differ from the prepared candidates: ${CONFLICTS}. Remove or re-sync the tags with overwrite, or re-prepare the candidate."
+          exit 1

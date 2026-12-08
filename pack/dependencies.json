@@ -2,12 +2,17 @@
   "diffusers": ["diffusers"],
   "flash-attn": ["flash-attn"],
   "flashinfer-python": ["flashinfer-python"],
+  "gpustack-kv-event-sources": ["gpustack-kv-event-sources"],
   "lmcache": ["lmcache"],
   "lmcache-ascend": ["lmcache-ascend"],
   "mooncake-transfer-engine": ["mooncake-transfer-engine-*", "mooncake-transfer-engine"],
+  "nixl": ["nixl"],
+  "nixl-cu12": ["nixl-cu12"],
+  "nixl-cu13": ["nixl-cu13"],
   "ray": ["ray"],
   "runai-model-streamer": ["runai-model-streamer"],
   "sgl-kernel-npu": ["sgl-kernel-npu"],
+  "sgl-router": ["sgl-router"],
   "sglang": ["sglang"],
   "sglang-kernel": ["sglang-kernel"],
   "sglang-router": ["sglang-router"],
@@ -20,5 +25,6 @@
   "vllm-metax": ["vllm-metax"],
   "vllm-musa": ["vllm-musa"],
   "vllm-omni": ["vllm-omni"],
-  "vllm-router": ["vllm-router"]
+  "vllm-router": ["vllm-router"],
+  "vllm-router-native": ["vllm-router-native"]
 }
