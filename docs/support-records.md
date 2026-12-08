@@ -69,8 +69,8 @@ Rows with the same identity and platform set must be unique.
 | cann | 9.1 | sglang | 950 | 0.5.22 | - | linux/amd64, linux/arm64 | published |
 | cann | 9.1 | sglang | a3 | 0.5.23 | - | linux/amd64, linux/arm64 | published |
 | cann | 9.1 | sglang | 950 | 0.5.23 | - | linux/amd64, linux/arm64 | published |
-| cann | 9.1 | sglang | a3 | 1.0.0 | - | linux/amd64, linux/arm64 | prepared |
-| cann | 9.1 | sglang | 950 | 1.0.0 | - | linux/amd64, linux/arm64 | prepared |
+| cann | 9.1 | sglang | a3 | 1.0.0 | - | linux/amd64, linux/arm64 | published |
+| cann | 9.1 | sglang | 950 | 1.0.0 | - | linux/amd64, linux/arm64 | published |
 | hggc | 13.0 | vllm | - | 0.33.0 | - | linux/amd64 | published |
 | hggc | 13.0 | sglang | - | 0.5.23 | - | linux/amd64 | published |
 <!-- runner-support-records:end -->
