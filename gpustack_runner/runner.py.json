@@ -2488,6 +2488,48 @@
     "original_backend_version": "13.0.3",
     "backend_variant": "",
     "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cuda13.0-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "flashinfer-python": "0.7.4",
+      "lmcache": "0.5.6",
+      "mooncake-transfer-engine": "0.3.14",
+      "sglang": "1.0.0",
+      "sglang-kernel": "0.4.11",
+      "torch": "2.14.1+cu130",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cuda",
+    "backend_version": "13.0",
+    "original_backend_version": "13.0.3",
+    "backend_variant": "",
+    "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cuda13.0-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "flashinfer-python": "0.7.4",
+      "lmcache": "0.5.6",
+      "mooncake-transfer-engine": "0.3.14",
+      "sglang": "1.0.0",
+      "sglang-kernel": "0.4.11",
+      "torch": "2.14.1+cu130",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cuda",
+    "backend_version": "13.0",
+    "original_backend_version": "13.0.3",
+    "backend_variant": "",
+    "service": "sglang",
     "service_version": "0.5.23",
     "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.23",
