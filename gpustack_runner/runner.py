@@ -224,6 +224,21 @@ class Runner:
     out the same ``Runner`` instances on every call, so an edit corrupts the
     process-wide cache for every future caller.
     """
+    image_manifest_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """The verified manifest digest for this platform."""
+    image_index_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """The verified image index digest for the published tag."""
+    bundles: list[dict[str, Any]] | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """Launch metadata for programs observed in the platform image."""
 
 
 Runners = list[Runner]
@@ -401,9 +416,7 @@ def list_runners(**kwargs) -> Runners | list[dict]:
             data_path = Path(_data_path) if isinstance(_data_path, str) else _data_path
     with data_path.open("r", encoding="utf-8") as f:
         json_list = json.load(f)
-        runners = []
-        for item in json_list:
-            runners.append(Runner.from_dict(item))
+        runners = [Runner.from_dict(item) for item in json_list]
 
     todict = kwargs.pop("todict", False)
     if not kwargs:
@@ -489,6 +502,27 @@ class ServicePlatformedRunner:
     )
     """
     The measured package versions for this platform's image, or None if unknown.
+    """
+    image_manifest_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """
+    The verified manifest digest for this platform, or None if unknown.
+    """
+    image_index_digest: str | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """
+    The verified image index digest for the published tag, or None if unknown.
+    """
+    bundles: list[dict[str, Any]] | None = field(
+        default=None,
+        metadata={"dataclasses_json": {"exclude": lambda v: v is None}},
+    )
+    """
+    Launch metadata for programs observed in the platform image, or None if unknown.
     """
 
 
@@ -780,6 +814,9 @@ def build_backend_runners(
             platform=runner.platform,
             docker_image=runner.docker_image,
             dependencies=runner.dependencies,
+            image_manifest_digest=runner.image_manifest_digest,
+            image_index_digest=runner.image_index_digest,
+            bundles=runner.bundles,
         )
         service_version_entry.platforms.append(platformed_runner)
 
@@ -959,6 +996,9 @@ def build_service_runners(
             platform=runner.platform,
             docker_image=runner.docker_image,
             dependencies=runner.dependencies,
+            image_manifest_digest=runner.image_manifest_digest,
+            image_index_digest=runner.image_index_digest,
+            bundles=runner.bundles,
         )
         variant_entry.platforms.append(platformed_runner)
 

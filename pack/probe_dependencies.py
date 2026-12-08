@@ -10,7 +10,29 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import re
+import subprocess
 import sys
+from pathlib import Path
+
+NATIVE_VLLM_ROUTER = "/usr/local/bin/vllm-router"
+
+
+def _native_vllm_router_version() -> str | None:
+    try:
+        with Path(NATIVE_VLLM_ROUTER).open("rb") as executable:
+            if executable.read(4) != b"\x7fELF":
+                return None
+        result = subprocess.run(  # noqa: S603 - fixed executable path in the image.
+            [NATIVE_VLLM_ROUTER, "--version"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    version = re.search(r"^vllm-router[ \t]+(\S+)$", result.stdout, re.MULTILINE)
+    return version[1] if version else None
 
 
 def probe(mapping: dict[str, list[str]]) -> dict:
@@ -48,6 +70,11 @@ def probe(mapping: dict[str, list[str]]) -> dict:
     if not installed:
         message = "enumerated 0 installed distributions in the service environment"
         raise ValueError(message)
+    # There is no Python distribution for this Runner's native executable.
+    if wanted("vllm-router-native"):
+        installed.pop("vllm-router-native", None)
+        if version := _native_vllm_router_version():
+            installed["vllm-router-native"] = version
     return {
         "interpreter": sys.executable,
         "prefix": sys.prefix,
