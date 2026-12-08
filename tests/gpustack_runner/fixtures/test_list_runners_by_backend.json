@@ -7,6 +7,52 @@
     [
       {
         "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "a3",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/arm64",
+        "docker_image": "gpustack/runner:cann9.3-a3-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "a3",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cann9.3-a3-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
         "backend_version": "9.2",
         "original_backend_version": "9.2.1",
         "backend_variant": "a3",
@@ -889,6 +935,48 @@
       },
       {
         "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "950",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/arm64",
+        "docker_image": "gpustack/runner:cann9.3-950-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "950",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cann9.3-950-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
         "backend_version": "9.2",
         "original_backend_version": "9.2.1",
         "backend_variant": "950",
@@ -1223,6 +1311,52 @@
           "transformers": "5.5.4",
           "vllm-ascend": "0.23.0",
           "vllm-router": "0.1.15"
+        }
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "910b",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/arm64",
+        "docker_image": "gpustack/runner:cann9.3-910b-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "910b",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cann9.3-910b-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "mooncake-transfer-engine": "0.3.14.post1",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
         }
       },
       {
@@ -2076,6 +2210,50 @@
         "platform": "linux/arm64",
         "docker_image": "gpustack/runner:cann8.2-910b-vllm0.9.1",
         "deprecated": false
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "310p",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/arm64",
+        "docker_image": "gpustack/runner:cann9.3-310p-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
+        }
+      },
+      {
+        "backend": "cann",
+        "backend_version": "9.3",
+        "original_backend_version": "9.3.0",
+        "backend_variant": "310p",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cann9.3-310p-vllm0.34.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.0",
+          "ray": "2.48.0",
+          "torch": "2.10.0+cpu",
+          "torch-npu": "2.10.0.post7",
+          "transformers": "5.19.0",
+          "vllm": "0.34.0+empty",
+          "vllm-ascend": "0.34.0rc1",
+          "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261208.cpu",
+          "vllm-router": "0.1.17"
+        }
       },
       {
         "backend": "cann",
