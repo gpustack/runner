@@ -90,8 +90,8 @@ spec:
         readOnly: true
         timeoutSeconds: 60
   limits:
-    wallTimeSeconds: 3000
-    totalTokens: 20000000
+    wallTimeSeconds: 7000
+    totalTokens: 30000000
     maxOutputTokens: 65536
     maxModelCalls: 256
     maxAttempts: 5
