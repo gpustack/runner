@@ -646,7 +646,7 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
 
     with pytest.raises(
         vc_mod.ValidationError,
-        match=r"ready subscription cuda/vllm 0\.34\.0 requires at least one 'prepared' or 'published' row in docs/support-records\.md",
+        match=r"requires at least one 'prepared' or 'published' row",
     ):
         vc_mod.validate_candidate(cand)
 
@@ -666,6 +666,6 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
 
     with pytest.raises(
         vc_mod.ValidationError,
-        match=r"ready subscription cuda/vllm 0\.34\.0 requires at least one 'prepared' row in docs/support-records\.md",
+        match=r"requires at least one 'prepared' row",
     ):
         vc_mod.validate_candidate(cand)

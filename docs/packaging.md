@@ -200,5 +200,18 @@ Do not extend a combined active Dockerfile.
 6. Add behavior tests for image parsing, recipe selection, matrix expansion, and relevant dependency behavior.
    Run `uv run pytest tests/gpustack_runner tests/pack` and `uv run mkdocs build --strict`.
 
+### Behavior test conventions
+
+Behavior tests assert the rule, not the wording or the live state.
+
+- Build or pin the precondition state a rule needs inside the test. Do not read the live
+  catalog, proposal statuses, or support-record versions as a fixture: auto-sync rewrites
+  that state on every sync, and a test that tracks it fails on a legitimate update.
+- Match assertions on a short, stable phrase that names the rule — for example
+  `requires at least one 'prepared' or 'published' row` — never a full sentence that
+  embeds versions, backend names, or other values a sync legitimately changes.
+- Smoke checks that validate the current tree stay allowed: they stay green across
+  legitimate syncs and fail only on a real inconsistency.
+
 Maintainers review the source changes before Pack builds and collects the new images.
 Local build success alone does not establish catalog measurement, published support, or GPU runtime compatibility.
