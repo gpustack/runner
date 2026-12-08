@@ -623,6 +623,13 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
     cand = _clone_candidate(baseline_template, tmp_path)
     shutil.rmtree(cand / ".git")
 
+    # The live proposal marks cuda/vllm unchanged once 0.34.0 is published; pin the
+    # ready state under test so the fixture does not track the synced catalog.
+    proposal_path = cand / ".auto-sync" / "proposal.json"
+    proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+    proposal["subscriptions"]["cuda/vllm"]["status"] = "ready"
+    proposal_path.write_text(json.dumps(proposal, indent=2) + "\n", encoding="utf-8")
+
     # Baseline on main may carry ready subscriptions already promoted to published.
     vc_mod.validate_candidate(cand)
 

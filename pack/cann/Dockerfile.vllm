@@ -1,24 +1,25 @@
 ARG PYTHON_VERSION=3.12
 ARG CMAKE_MAX_JOBS
-ARG CANN_VERSION=9.2.1
+ARG CANN_VERSION=9.3.0
 ARG CANN_ARCHS=910b
-ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.32.0rc1
-ARG VLLM_VERSION=0.32.0
+ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1
+ARG VLLM_VERSION=0.34.0
 ARG VLLM_TORCH_VERSION=2.10.0
-## LMCache disabled for the vLLM 0.32 line: LMCache-Ascend v0.5.7 (the
+## LMCache disabled for the vLLM 0.34 line: LMCache-Ascend v0.5.9 (the
 ## newest plugin, anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG)
 ## declares support for vLLM 0.23-0.30 on CANN only. Keep this pair empty
 ## until a plugin release supports the new KV connector - never mix lines.
 ARG VLLM_LMCACHE_VERSION=
 ARG VLLM_LMCACHE_ASCEND_VERSION=
-ARG VLLM_MOONCAKE_VERSION=0.3.14
+ARG VLLM_MOONCAKE_VERSION=0.3.14.post1
 ARG VLLM_ROUTER_VERSION=0.1.17
-## CANN 9.2.0 HIXL channel ids must survive a PD peer process restart.
-## Keep the host library aligned with the base image's CANN minor version.
-ARG VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a
-## vLLM Omni v0.32.0 (commit 5917730a) is rebased onto vLLM 0.32.0, the
+## CANN 9.3.0 HIXL channel ids must survive a PD peer process restart.
+## Keep the host library aligned with the base image's CANN minor version
+## (hixl tag v9.3.0-beta.1).
+ARG VLLM_HIXL_COMMIT=ca1e90d937d7b392c70cc196445b0ab23a94c555
+## vLLM Omni v0.34.0rc1 (commit 709dc427) is rebased onto vLLM 0.34.0, the
 ## aligned release the upgrade guide prefers over a main-branch commit.
-ARG VLLM_OMNI_COMMIT=5917730a4b02aedb44d374173cdc1b10484ccd52
+ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723
 
 FROM ${CANN_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
