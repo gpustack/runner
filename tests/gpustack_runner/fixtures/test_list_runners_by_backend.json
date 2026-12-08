@@ -5674,6 +5674,25 @@
         "backend_version": "10.0",
         "original_backend_version": "10.0.0",
         "backend_variant": "",
+        "service": "sglang",
+        "service_version": "1.0.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:rocm10.0-sglang1.0.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.37.0",
+          "lmcache": "0.5.6",
+          "sglang": "1.0.0",
+          "sglang-kernel": "0.4.11",
+          "torch": "2.11.0+rocm10.0.0",
+          "transformers": "5.19.0"
+        }
+      },
+      {
+        "backend": "rocm",
+        "backend_version": "10.0",
+        "original_backend_version": "10.0.0",
+        "backend_variant": "",
         "service": "vllm",
         "service_version": "0.34.0",
         "platform": "linux/amd64",
