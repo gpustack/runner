@@ -64,6 +64,7 @@ routers = list_routers(
 ```
 
 See the [API reference](docs/modules/gpustack_runner.md) for selection options.
+For offline image mirroring and export with the CLI, pass `--with-routers` to `gpustack-runner list-images`, `save-images`, or `copy-images` to include matching standalone router images alongside inference runners (or run `gpustack-runner list-routers` to query standalone routers directly).
 The [dependency guide](docs/dependency-metadata.md) explains unknown collection, absent packages, and raw installed versions.
 
 ## Documentation

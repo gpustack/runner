@@ -21,7 +21,9 @@ from gpustack_runner import (
     BackendRunners,
     envs,
     list_backend_runners,
+    list_routers,
     merge_image,
+    parse_image,
     replace_image_with,
     split_image,
 )
@@ -48,6 +50,11 @@ _AVAILABLE_SERVICES = [
     "mindie",
     "sglang",
 ]
+_AVAILABLE_ROUTER_SERVICES = [
+    "vllm-router",
+    "sgl-router",
+    "mindie-motor",
+]
 _AVAILABLE_PLATFORMS = [
     "linux/amd64",
     "linux/arm64",
@@ -70,6 +77,7 @@ class ListImagesSubCommand(SubCommand):
     no_repository: list[str]
     platform: str
     deprecated: bool
+    with_routers: bool
     format: str
 
     @staticmethod
@@ -149,6 +157,12 @@ class ListImagesSubCommand(SubCommand):
         )
 
         list_parser.add_argument(
+            "--with-routers",
+            action="store_true",
+            help="Include matching standalone router images in the listing",
+        )
+
+        list_parser.add_argument(
             "--format",
             type=str,
             help="Output format (default: text)",
@@ -170,6 +184,7 @@ class ListImagesSubCommand(SubCommand):
         self.no_repository = args.no_repository or []
         self.platform = args.platform
         self.deprecated = args.deprecated or False
+        self.with_routers = getattr(args, "with_routers", False) or False
         self.format = args.format or "text"
 
         if self.repository and self.no_repository:
@@ -189,6 +204,7 @@ class ListImagesSubCommand(SubCommand):
             no_repository=self.no_repository,
             platform=self.platform,
             with_deprecated=self.deprecated,
+            with_routers=self.with_routers,
         )
         if not images:
             print("No matching images found.")
@@ -200,6 +216,109 @@ class ListImagesSubCommand(SubCommand):
 
         for img in images:
             print(img.name)
+
+
+class ListRoutersSubCommand(SubCommand):
+    """
+    Command to list standalone router images.
+    """
+
+    service: str | None
+    service_version: str | None
+    service_version_prefix: str | None
+    variant: str | None
+    platform: str | None
+    with_deprecated: bool
+    format: str
+
+    @staticmethod
+    def register(parser: _SubParsersAction):
+        routers_parser = parser.add_parser(
+            "list-routers",
+            help="List standalone router images",
+        )
+
+        routers_parser.add_argument(
+            "--service",
+            type=str,
+            help="Filter standalone routers by service name",
+            choices=_AVAILABLE_ROUTER_SERVICES,
+        )
+
+        routers_parser.add_argument(
+            "--service-version",
+            type=str,
+            help="Filter standalone routers by exact service version",
+        )
+
+        routers_parser.add_argument(
+            "--service-version-prefix",
+            type=str,
+            help="Filter standalone routers by service version prefix",
+        )
+
+        routers_parser.add_argument(
+            "--variant",
+            type=str,
+            help="Filter standalone routers by packaging variant",
+        )
+
+        routers_parser.add_argument(
+            "--platform",
+            type=str,
+            help="Filter standalone routers by platform",
+            choices=_AVAILABLE_PLATFORMS,
+        )
+
+        routers_parser.add_argument(
+            "--with-deprecated",
+            "--deprecated",
+            dest="with_deprecated",
+            action="store_true",
+            help="Include deprecated router images in the listing",
+        )
+
+        routers_parser.add_argument(
+            "--format",
+            type=str,
+            help="Output format (default: text)",
+            default="text",
+            choices=["text", "json"],
+        )
+
+        routers_parser.set_defaults(func=ListRoutersSubCommand)
+
+    def __init__(self, args: Namespace):
+        self.service = args.service
+        self.service_version = args.service_version
+        self.service_version_prefix = args.service_version_prefix
+        self.variant = args.variant
+        self.platform = args.platform
+        self.with_deprecated = args.with_deprecated or False
+        self.format = args.format or "text"
+
+    def run(self):
+        routers = list_routers(
+            service=self.service,
+            service_version=self.service_version,
+            service_version_prefix=self.service_version_prefix,
+            variant=self.variant,
+            platform=self.platform,
+            with_deprecated=self.with_deprecated,
+        )
+        if not routers:
+            print("No matching routers found.")
+            return
+
+        if self.format == "json":
+            print(json.dumps([r.to_dict() for r in routers], indent=2))
+            return
+
+        seen: set[str] = set()
+        for router in routers:
+            if router.docker_image and router.docker_image not in seen:
+                seen.add(router.docker_image)
+                print(router.docker_image)
 
 
 class SaveImagesSubCommand(SubCommand):
@@ -218,6 +337,7 @@ class SaveImagesSubCommand(SubCommand):
     no_repository: list[str]
     platform: str
     deprecated: bool
+    with_routers: bool
     max_workers: int
     max_retries: int
     source: str
@@ -305,6 +425,12 @@ class SaveImagesSubCommand(SubCommand):
         )
 
         save_parser.add_argument(
+            "--with-routers",
+            action="store_true",
+            help="Include matching standalone router images",
+        )
+
+        save_parser.add_argument(
             "--max-workers",
             type=int,
             default=1,
@@ -378,6 +504,7 @@ class SaveImagesSubCommand(SubCommand):
         self.no_repository = args.no_repository or []
         self.platform = args.platform or _get_current_platform()
         self.deprecated = args.deprecated or False
+        self.with_routers = getattr(args, "with_routers", False) or False
         self.max_workers = args.max_workers
         self.max_retries = args.max_retries
         self.source = args.source
@@ -417,17 +544,11 @@ class SaveImagesSubCommand(SubCommand):
             no_repository=self.no_repository,
             platform=self.platform,
             with_deprecated=self.deprecated,
+            with_routers=self.with_routers,
         )
         if not images:
             print("No matching images found.")
             return
-
-        if self.source_namespace:
-            # The original name of image doesn't include registry,
-            # but has namespace and repository, like: "namespace/repository:tag".
-            for img in images:
-                _, suffix = img.name.split("/", maxsplit=1)
-                img.name = f"{self.source_namespace}/{suffix}"
 
         print("\033[2J\033[H", end="")
 
@@ -438,7 +559,11 @@ class SaveImagesSubCommand(SubCommand):
         print(f"Saving Images ({len(images)}):")
         for task_idx, img in enumerate(images):
             task_name = f"task-{task_idx:0>2d}"
-            src_img = f"{self.source}/{img.name}"
+            src_img = _resolve_source_image(
+                img.name,
+                source=self.source,
+                source_namespace=self.source_namespace,
+            )
             img_name, img_tag = split_image(src_img, fill_blank_tag=True)
             dst_file = self.output / img_name / f"{img_tag}.tar"
             dst_file_relative = dst_file.relative_to(self.output)
@@ -567,6 +692,7 @@ class CopyImagesSubCommand(SubCommand):
     no_repository: list[str]
     platform: str
     deprecated: bool
+    with_routers: bool
     max_workers: int
     max_retries: int
     source: str
@@ -653,6 +779,12 @@ class CopyImagesSubCommand(SubCommand):
             "--deprecated",
             action="store_true",
             help="Include deprecated images in the listing",
+        )
+
+        copy_parser.add_argument(
+            "--with-routers",
+            action="store_true",
+            help="Include matching standalone router images",
         )
 
         copy_parser.add_argument(
@@ -747,6 +879,7 @@ class CopyImagesSubCommand(SubCommand):
         self.no_repository = args.no_repository or []
         self.platform = args.platform
         self.deprecated = args.deprecated or False
+        self.with_routers = getattr(args, "with_routers", False) or False
         self.max_workers = args.max_workers
         self.max_retries = args.max_retries
         self.source = args.source
@@ -786,17 +919,11 @@ class CopyImagesSubCommand(SubCommand):
             no_repository=self.no_repository,
             platform=self.platform,
             with_deprecated=self.deprecated,
+            with_routers=self.with_routers,
         )
         if not images:
             print("No matching images found.")
             return
-
-        if self.source_namespace:
-            # The original name of image doesn't include registry,
-            # but has namespace and repository, like: "namespace/repository:tag".
-            for img in images:
-                _, suffix = img.name.split("/", maxsplit=1)
-                img.name = f"{self.source_namespace}/{suffix}"
 
         print("\033[2J\033[H", end="")
 
@@ -804,12 +931,16 @@ class CopyImagesSubCommand(SubCommand):
         print(f"Copying Images ({len(images)}):")
         for task_idx, img in enumerate(images):
             task_name = f"task-{task_idx:0>2d}"
-            src_img = f"{self.source}/{img.name}"
-            dst_img_name = img.name
-            if self.destination_namespace:
-                _, suffix = img.name.split("/", maxsplit=1)
-                dst_img_name = f"{self.destination_namespace}/{suffix}"
-            dst_img = f"{self.destination}/{dst_img_name}"
+            src_img = _resolve_source_image(
+                img.name,
+                source=self.source,
+                source_namespace=self.source_namespace,
+            )
+            dst_img = replace_image_with(
+                img.name,
+                registry=self.destination,
+                namespace=self.destination_namespace or self.source_namespace,
+            )
             copying_tasks.append(
                 (task_name, src_img, dst_img),
             )
@@ -1388,12 +1519,108 @@ def append_images(*images: PlatformedImage | str):
             _EXTRA_IMAGES.append(img)
 
 
+def _resolve_source_image(
+    image: str,
+    source: str | None,
+    source_namespace: str | None,
+) -> str:
+    """
+    Resolve a source image reference while preserving an explicit non-default
+    registry unless the caller overrides ``--source`` away from ``docker.io``.
+
+    Catalog images currently carry no registry; the registry branch is kept for
+    future registry-qualified references.
+    """
+    parsed = parse_image(image)
+    image_reg = parsed[0] if parsed else None
+    registry = (
+        source
+        if (image_reg is None or (source and source != "docker.io"))
+        else image_reg
+    )
+    return replace_image_with(
+        image,
+        registry=registry,
+        namespace=source_namespace,
+    )
+
+
+_RUNNER_FILTER_KEYS = (
+    "backend",
+    "backend_version",
+    "backend_version_prefix",
+    "backend_variant",
+    "service",
+    "service_version",
+    "service_version_prefix",
+)
+_COMPANION_ROUTER_BY_SERVICE = {
+    "vllm": "vllm-router",
+    "sglang": "sgl-router",
+}
+_CANN_MOTOR_SERVICES = frozenset({"vllm", "sglang", "mindie"})
+
+
+def _has_runner_filters(kwargs: dict[str, object]) -> bool:
+    """
+    Reports whether any backend/service/version/variant/dependency filter is active.
+    """
+    return any(kwargs.get(key) is not None for key in _RUNNER_FILTER_KEYS) or bool(
+        kwargs.get("dependencies"),
+    )
+
+
+def _companion_router_services(
+    backend_runners: BackendRunners | None,
+    platform: str | None = None,
+) -> list[str]:
+    """
+    Derives companion standalone router services required by matched backend runners.
+    """
+    router_services: list[str] = []
+    seen: set[str] = set()
+
+    def _add(router_service: str):
+        if router_service not in seen:
+            seen.add(router_service)
+            router_services.append(router_service)
+
+    for runner in backend_runners or []:
+        for b_version in runner.versions:
+            for b_variant in b_version.variants:
+                for service in b_variant.services or []:
+                    has_matched_image = any(
+                        sr.docker_image
+                        and (platform is None or sr.platform == platform)
+                        for s_version in service.versions
+                        for sr in (s_version.platforms or [])
+                    )
+                    if not has_matched_image:
+                        continue
+                    companion = _COMPANION_ROUTER_BY_SERVICE.get(service.service)
+                    if companion:
+                        _add(companion)
+                    if (
+                        runner.backend == "cann"
+                        and service.service in _CANN_MOTOR_SERVICES
+                    ):
+                        _add("mindie-motor")
+
+    return router_services
+
+
 def list_images(**kwargs) -> list[PlatformedImage]:
     """
     Lists available images based on the provided filters.
 
     Args:
         **kwargs: Filtering criteria for listing images.
+            Pass ``with_routers=True`` to include matching standalone router
+            images from ``router.py.json`` alongside inference runners.
+            Router images follow the runner filters, so ``service`` names an
+            inference service; query router services such as ``vllm-router``
+            with `list_routers` instead.
+            Pass ``router_data_path`` to override the router catalog path.
 
     Returns:
         A list of platformed images.
@@ -1402,6 +1629,8 @@ def list_images(**kwargs) -> list[PlatformedImage]:
     platform = kwargs.pop("platform", None)
     repository = kwargs.pop("repository", None)
     no_repository = kwargs.pop("no_repository", [])
+    with_routers = kwargs.pop("with_routers", False)
+    router_data_path = kwargs.pop("router_data_path", None)
     if repository:
         no_repository = []
 
@@ -1432,6 +1661,47 @@ def list_images(**kwargs) -> list[PlatformedImage]:
                                 index = image_names_index[name]
                                 if plat not in images[index].platforms:
                                     images[index].platforms.append(plat)
+
+    if with_routers:
+        router_kwargs: dict[str, object] = {}
+        if router_data_path is not None:
+            router_kwargs["data_path"] = router_data_path
+        if kwargs.get("with_deprecated") is not None:
+            router_kwargs["with_deprecated"] = kwargs["with_deprecated"]
+
+        matched_routers = []
+        if not _has_runner_filters(kwargs):
+            matched_routers = list_routers(**router_kwargs) or []
+        else:
+            for router_service in _companion_router_services(
+                backend_runners,
+                platform=platform,
+            ):
+                matched_routers.extend(
+                    list_routers(service=router_service, **router_kwargs) or [],
+                )
+
+        for router in matched_routers:
+            name, plat, depr = (
+                router.docker_image,
+                router.platform,
+                router.deprecated,
+            )
+            if not name:
+                continue
+            if name not in image_names_index:
+                image_names_index[name] = len(images)
+                images.append(
+                    PlatformedImage(
+                        name=name,
+                        platforms=[plat],
+                        deprecated=depr,
+                    ),
+                )
+            else:
+                index = image_names_index[name]
+                if plat not in images[index].platforms:
+                    images[index].platforms.append(plat)
 
     if _EXTRA_IMAGES:
         for img in _EXTRA_IMAGES:

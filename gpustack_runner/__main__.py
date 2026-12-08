@@ -11,6 +11,7 @@ from .cmds import (
     CompareImagesSubCommand,
     CopyImagesSubCommand,
     ListImagesSubCommand,
+    ListRoutersSubCommand,
     LoadImagesSubCommand,
     SaveImagesSubCommand,
 )
@@ -33,6 +34,7 @@ def main():
         help="gpustack-runner command helpers",
     )
     ListImagesSubCommand.register(subcommand_parser)
+    ListRoutersSubCommand.register(subcommand_parser)
     SaveImagesSubCommand.register(subcommand_parser)
     CopyImagesSubCommand.register(subcommand_parser)
     CompareImagesSubCommand.register(subcommand_parser)
