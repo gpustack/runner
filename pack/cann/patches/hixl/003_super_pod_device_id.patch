@@ -1,0 +1,22 @@
+--- a/src/hixl/engine/endpoint_generator/endpoint_generator.cc
++++ b/src/hixl/engine/endpoint_generator/endpoint_generator.cc
+@@ -611,7 +611,7 @@
+     HIXL_CHK_ACL_RET(
+         aclrtGetDeviceInfo(static_cast<uint32_t>(logic_device_id), ACL_DEV_ATTR_SUPER_POD_ID, &super_pod_id));
+     HIXL_CHK_ACL_RET(
+-        aclrtGetDeviceInfo(static_cast<uint32_t>(logic_device_id), ACL_DEV_ATTR_SUPER_POD_DEVIDE_ID, &super_device_id));
++        aclrtGetDeviceInfo(static_cast<uint32_t>(logic_device_id), ACL_DEV_ATTR_SUPER_POD_DEVICE_ID, &super_device_id));
+     int64_t acl_server_id = -1;
+     auto acl_ret =
+         aclrtGetDeviceInfo(static_cast<uint32_t>(logic_device_id), ACL_DEV_ATTR_SUPER_POD_SERVER_ID, &acl_server_id);
+--- a/src/llm_datadist/common/rank_table_generator_v2.cc
++++ b/src/llm_datadist/common/rank_table_generator_v2.cc
+@@ -230,7 +230,7 @@
+   }
+   int64_t super_device_id = 0U;
+   LLM_CHK_RT_RET(
+-      aclrtGetDeviceInfo(static_cast<uint32_t>(device_id), ACL_DEV_ATTR_SUPER_POD_DEVIDE_ID, &super_device_id));
++      aclrtGetDeviceInfo(static_cast<uint32_t>(device_id), ACL_DEV_ATTR_SUPER_POD_DEVICE_ID, &super_device_id));
+   device_info.super_device_id = std::to_string(super_device_id);
+   rank_table_v2::SuperPodInfo pod_info{};
+   int64_t super_pod_id = 0U;
