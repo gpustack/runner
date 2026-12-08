@@ -69,6 +69,7 @@ jobs:
         id: main_ref
         env:
           EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
           DISPATCH_REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -78,6 +79,17 @@ jobs:
             exit 1
           fi
           MAIN_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          # A replayed event keeps its original github.sha while the checkout tracks current
+          # main; refuse trigger events with a stale anchor before paying for the run.
+          case "${EVENT_NAME}" in
+            schedule|workflow_dispatch|repository_dispatch|release)
+              if [[ "${EVENT_SHA}" != "${MAIN_SHA}" ]]; then
+                echo "Refusing stale ${EVENT_NAME} event: event anchor ${EVENT_SHA} no longer matches ${DEFAULT_BRANCH} head ${MAIN_SHA}." >&2
+                echo "Re-dispatch Auto Sync from refs/heads/${DEFAULT_BRANCH} instead of re-running the old event." >&2
+                exit 1
+              fi
+              ;;
+          esac
           echo "sha=${MAIN_SHA}" >> "${GITHUB_OUTPUT}"
       - name: Fetch PR head
         if: github.event_name == 'issue_comment'
@@ -169,7 +181,7 @@ jobs:
           crane version
       - name: Run Loopwright
         id: loopwright
-        uses: gpustack/loopwright@9fc93a1f0b48844f24d76dafb16575fd562947aa # v0.0.1
+        uses: gpustack/loopwright@6b35a71dd0c29116a47c72e5e2fa0e7199720d3e # v0.0.6
         with:
           taskpack-path: .auto-sync/taskpack.yaml
           mode: auto
