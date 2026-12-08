@@ -1,13 +1,14 @@
-ARG PYTHON_VERSION=3.10
+ARG PYTHON_VERSION=3.12
 ARG CMAKE_MAX_JOBS
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0.0
 ARG ROCM_ARCHS
-ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v0.5.23-rocm720-mi30x
-ARG SGLANG_VERSION=0.5.23
-ARG SGLANG_TORCH_VERSION=2.9.1
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.0-rocm10-mi30x
+ARG SGLANG_VERSION=1.0.0
+ARG SGLANG_TORCH_VERSION=2.11.0
 ARG SGLANG_TORCH_ROCM_VERSION=${ROCM_VERSION}
 ## Keep >= 0.4.6 and in sync with the CUDA pin —— see pack/cuda/Dockerfile.sglang.
-## Always built from source: upstream's ROCm wheel targets torch 2.11.0+rocm7.2.
+## Always built from source: upstream's ROCm wheels target the -rocm720-mi30x and
+## vllm-openai-rocm images, not this base's AMD stable-wheel torch 2.11.0+rocm10.0.0.
 ARG SGLANG_LMCACHE_VERSION=0.5.6
 
 FROM ${SGLANG_BASE_IMAGE} AS sglang-build
@@ -175,13 +176,16 @@ RUN <<EOF
     fi
     LC_ROCM_ARCHS="${ROCM_ARCHS}"
     if [[ -z "${LC_ROCM_ARCHS}" ]]; then
-        ## Limit to MI300X (gfx942) for v0.5.18-rocm720-mi30x base image.
-        ## Full list `gfx908;gfx90a;gfx942;gfx950;gfx1030;gfx1100;gfx1101;gfx1200;gfx1201;gfx1150;gfx1151`
-        ## triggers ROCm 7.2.0 clang segfaults on gfx1100 / gfx90a compiling LMCache's `ac_enc.hip` / `cal_cdf.hip`.
-        ## Upstream sglang ROCm Dockerfile pins AMDGPU_TARGET=gfx942 only for the same reason.
+        ## Limit to MI300X (gfx942) for v1.0.0-rocm10-mi30x base image: the ROCm 10 wheel SDK
+        ## installs only the gfx942 device payload (rocm-sdk-device-gfx942), and upstream
+        ## sglang's rocm1000 flavor pins AMDGPU_TARGET=gfx942 only for the same reason.
         LC_ROCM_ARCHS="gfx942"
     fi
     export MAX_JOBS="${CMAKE_MAX_JOBS}"
+    ## The ROCm 10 wheel SDK (site-packages/_rocm_sdk_devel, symlinked at /opt/rocm) exposes
+    ## hipcc under $ROCM_HOME/llvm/bin; upstream appends it only to /etc/bash.bashrc, which
+    ## RUN steps do not source, so put it on PATH for this build.
+    export PATH="${ROCM_HOME}/llvm/bin:${ROCM_HOME}/bin:${PATH}"
     export PYTORCH_ROCM_ARCH="${LC_ROCM_ARCHS}"
     export TORCH_DONT_CHECK_COMPILER_ABI=1
     export CXX=hipcc
@@ -289,10 +293,8 @@ RUN <<EOF
     # Review
     uv pip tree \
         --package sglang \
-        --package sglang-router \
         --package sgl-kernel \
         --package flashinfer-python \
-        --package flash-attn \
         --package triton \
         --package torch \
         --package lmcache \
