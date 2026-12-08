@@ -101,6 +101,44 @@
     "original_backend_version": "9.1.0",
     "backend_variant": "a3",
     "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.1-a3-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "a3",
+    "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann9.1-a3-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "a3",
+    "service": "sglang",
     "service_version": "0.5.23",
     "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang0.5.23",
@@ -929,6 +967,44 @@
       "vllm": "0.30.0+empty",
       "vllm-ascend": "0.30.0",
       "vllm-router": "0.1.17"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "950",
+    "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.1-950-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "950",
+    "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann9.1-950-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
     }
   },
   {
