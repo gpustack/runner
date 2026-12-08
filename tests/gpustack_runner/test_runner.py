@@ -618,6 +618,41 @@ def test_list_runners_rejects_unknown_keys():
         list_runners(unknown_key="whatever")
 
 
+def test_list_runners_keeps_cpu_inference_runners(tmp_path):
+    engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
+    cpu_engine = {
+        "backend": "cpu",
+        "backend_version": "",
+        "original_backend_version": "",
+        "backend_variant": "",
+        "service": "vllm",
+        "service_version": "0.34.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cpu-vllm0.34.0",
+        "deprecated": False,
+    }
+    catalog = tmp_path / "runner.py.json"
+    catalog.write_text(
+        json.dumps([engine, cpu_engine]),
+        encoding="utf-8",
+    )
+
+    assert list_runners(data_path=catalog, todict=True) == [engine, cpu_engine]
+    assert list_runners(data_path=catalog, backend="cpu", todict=True) == [cpu_engine]
+    assert [runner.backend for runner in list_backend_runners(data_path=catalog)] == [
+        "cpu",
+        "cuda",
+    ]
+
+
+def test_bundled_runner_catalog_excludes_standalone_routers():
+    runners = list_runners()
+    assert runners
+    assert all(
+        r.service not in {"vllm-router", "sgl-router", "mindie-motor"} for r in runners
+    )
+
+
 def test_list_runners_preserves_verified_image_and_program_facts(tmp_path):
     engine = list_runners(backend="cuda", service="vllm", todict=True)[0]
     engine.update(
