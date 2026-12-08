@@ -36,6 +36,12 @@ records the measured version and an empty `bundles` list to indicate that a
 standalone launch contract has not been verified in that image. Existing bundle
 records on untouched historical images remain readable.
 
+Discover verifies the official standalone Router executable and required CLI options
+at the upstream platform digest. Verified standalone Router and MindIE-Motor entries
+are published in `gpustack_runner/router.py.json` with explicit `role_image.programs`
+metadata (and `role_image.motor` engine/chip pairing for MindIE-Motor), keeping
+`gpustack_runner/runner.py.json` dedicated to inference runners.
+
 ## Unknown versus empty dependencies
 
 A missing key, an empty map and a present key mean three different things, and conflating them

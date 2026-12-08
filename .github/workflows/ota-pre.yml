@@ -1,9 +1,13 @@
 name: OTA Pre
 
-# Tells gpustack/gpustack-ota that runner.py.json changed on main, so
-# https://ota.gpustack.ai/pre follows main within minutes of the merge. The path
-# is the one gpustack-ota's sources.yaml reads from here. Run it by hand to check
-# the announcement reaches gpustack-ota, or to resend one that did not.
+# Tells gpustack/gpustack-ota that runner.py.json or router.py.json changed on
+# main, so https://ota.gpustack.ai/pre follows main within minutes of the merge.
+# promote-routers.yml gates mirrored router digests before Publish PR creation;
+# verify-mirrored-routers runs independently here as a post-merge safety check
+# and alert when router.py.json changes (or on workflow_dispatch) without
+# blocking OTA announcements.
+# Run it by hand to check the verification and announcement reach gpustack-ota,
+# or to resend one that did not.
 
 on:
   push:
@@ -11,12 +15,77 @@ on:
       - main
     paths:
       - 'gpustack_runner/runner.py.json'
+      - 'gpustack_runner/router.py.json'
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
 jobs:
+  verify-mirrored-routers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # A fork's main is nothing the OTA server publishes.
+    if: github.repository == 'gpustack/runner'
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.CI_DOCKERHUB_USERNAME || 'gpustack' }}
+      DOCKERHUB_PASSWORD: ${{ secrets.CI_DOCKERHUB_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether router catalog changed
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "run_verify=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            echo "run_verify=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            echo "run_verify=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- gpustack_runner/router.py.json)" ]]; then
+            echo "run_verify=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_verify=false" >> "$GITHUB_OUTPUT"
+            echo "gpustack_runner/router.py.json unchanged in this push; skipping mirror check."
+          fi
+
+      - name: Install crane
+        if: steps.scope.outputs.run_verify == 'true'
+        uses: ./.github/actions/install-crane
+
+      - name: Install Python dependencies
+        if: steps.scope.outputs.run_verify == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          python3 -c 'import packaging.version'
+
+      - name: Login to Docker Hub
+        if: ${{ steps.scope.outputs.run_verify == 'true' && env.DOCKERHUB_PASSWORD != '' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_PASSWORD }}
+
+      - name: Verify mirrored router catalog digests
+        if: steps.scope.outputs.run_verify == 'true'
+        run: python3 pack/discover_role_images.py --verify-mirrored-catalog
+
   announce:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

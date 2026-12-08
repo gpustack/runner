@@ -32,6 +32,10 @@ Each cell shows the newest supported engine version with its runtime line, and e
 
 CANN/vLLM images use stable vLLM releases. An `(rc)` label identifies a prerelease vLLM-Ascend plugin.
 
+### Supported routers
+
+Standalone CPU routers and MindIE-Motor images live in `gpustack_runner/router.py.json` and are tracked in [Supported routers](docs/supported-routers.md) and [Router support records](docs/router-support-records.md).
+
 ## Usage
 
 Install the library:
@@ -40,16 +44,22 @@ Install the library:
 pip install gpustack-runner
 ```
 
-Select runners with the Python API:
+Select runners or standalone routers with the Python API:
 
 ```python
-from gpustack_runner import list_runners
+from gpustack_runner import list_routers, list_runners
 
 runners = list_runners(
     backend="cuda",
     service="vllm",
     dependencies=(("lmcache", ">=0.4.6"),),
     with_unknown_dependencies=False,
+)
+
+routers = list_routers(
+    service="vllm-router",
+    platform="linux/amd64",
+    with_deprecated=False,
 )
 ```
 
@@ -58,6 +68,7 @@ The [dependency guide](docs/dependency-metadata.md) explains unknown collection,
 
 ## Documentation
 
+- [Supported routers](docs/supported-routers.md) and [Router support records](docs/router-support-records.md): standalone CPU router and MindIE-Motor catalog and promotion status.
 - [Packaging](docs/packaging.md): service Dockerfiles, matrix selection, image builds, and final-image collection.
 - [Dependency metadata](docs/dependency-metadata.md): installed package records and queries.
 - [Release automation](docs/release-automation.md): weekly proposals, model configuration, PR commands, and post-merge Pack.
