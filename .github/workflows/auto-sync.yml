@@ -57,7 +57,7 @@ jobs:
        github.event.comment.user.type != 'Bot' && startsWith(github.event.comment.body, '/auto-sync') &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ${{ inputs.runner_profile && inputs.runner_profile != 'normal' && format('ubuntu-24.04-{0}', inputs.runner_profile) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
