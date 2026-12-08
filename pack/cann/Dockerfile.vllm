@@ -17,9 +17,10 @@ ARG VLLM_ROUTER_VERSION=0.1.17
 ## Keep the host library aligned with the base image's CANN minor version
 ## (hixl tag v9.3.0-beta.1).
 ARG VLLM_HIXL_COMMIT=ca1e90d937d7b392c70cc196445b0ab23a94c555
-## CANN 9.3 headers deprecate ACL_ERROR_NONE (removal after 2026/12/30);
-## the pinned source predates the rename, so the ACL_SUCCESS patch keeps
-## -Werror builds compiling. Drop it once the pin moves past the fix.
+## CANN 9.3 headers deprecate the ACL names the pinned source still uses
+## (ACL_ERROR_NONE, ACL_DEV_ATTR_SUPER_POD_DEVIDE_ID); the rename patches
+## (002, 003) keep -Werror builds compiling. Drop them once the pin moves
+## past the fixes.
 ## vLLM Omni v0.34.0rc1 (commit 709dc427) is rebased onto vLLM 0.34.0, the
 ## aligned release the upgrade guide prefers over a main-branch commit.
 ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723
