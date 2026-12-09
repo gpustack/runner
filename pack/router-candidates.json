@@ -1,4 +1,28 @@
 {
   "schema_version": 1,
-  "candidates": []
+  "candidates": [
+    {
+      "service": "sgl-router",
+      "service_version": "0.1.0",
+      "variant": "",
+      "upstream_image": "lmsysorg/sgl-router:v0.1.0",
+      "docker_image": "gpustack/mirrored-sgl-router:v0.1.0",
+      "platforms": {
+        "linux/amd64": "sha256:907d2519d4224a4d12c19214631b4b56bb8e7717b33cad0a90160a27e3f7c749",
+        "linux/arm64": "sha256:672e1ef16f035fd7083e0acfe805e53583a677d0f95b181bacb9c628aeecea2d"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "entrypoint": [
+              "/usr/local/bin/sgl-router"
+            ],
+            "name": "sgl-router",
+            "version": "0.1.0"
+          }
+        ]
+      },
+      "image_index_digest": "sha256:461d547638d07c7f6097d4809823239bc932a58b3af869fb3e2a4f548dee969f"
+    }
+  ]
 }
