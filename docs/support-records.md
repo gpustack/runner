@@ -47,6 +47,9 @@ Rows with the same identity and platform set must be unique.
 | cann | 9.1 | vllm | a3 | 0.30.0 | 0.30.0rc1 | linux/amd64, linux/arm64 | published |
 | cann | 9.1 | vllm | 910b | 0.30.0 | 0.30.0rc1 | linux/amd64, linux/arm64 | published |
 | cann | 9.1 | vllm | 310p | 0.30.0 | 0.30.0rc1 | linux/amd64, linux/arm64 | published |
+| cann | 9.1 | vllm | a3 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
+| cann | 9.1 | vllm | 910b | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
+| cann | 9.1 | vllm | 310p | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0rc2 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0rc2 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 910b | 0.30.0 | 0.30.0rc2 | linux/amd64, linux/arm64 | published |
@@ -55,6 +58,9 @@ Rows with the same identity and platform set must be unique.
 | cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 910b | 0.30.0 | 0.30.0 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 310p | 0.30.0 | 0.30.0 | linux/amd64, linux/arm64 | published |
+| cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
+| cann | 9.2 | vllm | 910b | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
+| cann | 9.2 | vllm | 310p | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 950 | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | a3 | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |
 | cann | 9.2 | vllm | 910b | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |
