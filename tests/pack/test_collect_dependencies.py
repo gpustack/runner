@@ -1122,15 +1122,71 @@ def test_catalog_marks_inherited_router_without_promoting_it(
         facts=facts,
     )
     assert dependencies[first_key][package] == "0.1.18"
-    assert facts[first_key] == {
-        "image_manifest_digest": "sha256:" + "1" * 64,
-        "image_index_digest": DIGEST,
-        "bundles": [],
+    assert facts[first_key] == {"bundles": []}
+    assert facts[second_key] == {}
+    assert "image_manifest_digest" not in facts[first_key]
+    assert "image_index_digest" not in facts[first_key]
+    assert "image_manifest_digest" not in facts[second_key]
+    assert "image_index_digest" not in facts[second_key]
+
+
+def test_cann_excludes_nixl_dependencies_from_collection_and_validation(
+    environment,
+    monkeypatch,
+    invocation,
+    build,
+):
+    directory = environment(
+        "cann-service",
+        [
+            ("torch-npu", "2.10.0.post7"),
+            ("mooncake-transfer-engine", "0.3.11.post1"),
+            ("nixl", "1.5.2"),
+            ("nixl-cu12", "1.5.2"),
+            ("nixl-cu13", "1.5.2"),
+        ],
+    )
+    cann_build = {
+        **build,
+        "job": "linux-arm64-cann9.2-a3-vllm0.30.0",
+        "backend": "cann",
+        "image": "gpustack/runner:cann9.2-a3-vllm0.30.0",
+        "platform": "linux/arm64",
     }
-    assert facts[second_key] == {
-        "image_manifest_digest": "sha256:" + "2" * 64,
-        "image_index_digest": DIGEST,
+    mock_image(monkeypatch, directory, virtual_env=directory)
+    receipt = collector.collect(invocation, cann_build, MAPPING)
+    assert receipt["status"] == "succeeded"
+    assert receipt["distributions"] == {
+        "torch-npu": "2.10.0.post7",
+        "mooncake-transfer-engine": "0.3.11.post1",
     }
+    assert collector.fold_dependencies(
+        receipt["distributions"],
+        MAPPING,
+        backend="cann",
+    ) == {
+        "torch-npu": "2.10.0.post7",
+        "mooncake-transfer-engine": "0.3.11.post1",
+    }
+    assert collector.validate_receipts(
+        invocation,
+        [cann_build],
+        MAPPING,
+        [receipt],
+    ) == [receipt]
+
+    # A stale CANN receipt carrying nixl is rejected.
+    stale = copy.deepcopy(receipt)
+    stale["distributions"]["nixl"] = "1.5.2"
+    with pytest.raises(ValueError, match="invalid collected distribution"):
+        collector.validate_receipts(invocation, [cann_build], MAPPING, [stale])
+
+    # Non-CANN backends (e.g. CUDA) still collect nixl dependencies.
+    cuda_receipt = collector.collect(invocation, build, MAPPING)
+    assert cuda_receipt["status"] == "succeeded"
+    assert cuda_receipt["distributions"]["nixl"] == "1.5.2"
+    assert cuda_receipt["distributions"]["nixl-cu12"] == "1.5.2"
+    assert cuda_receipt["distributions"]["nixl-cu13"] == "1.5.2"
 
 
 def test_context_accepts_actual_expanded_matrix_order(tmp_path):

@@ -70,6 +70,9 @@ BUILD_FIELDS = {
     "platform",
     "image_digest",
 }
+BACKEND_EXCLUDED_DEPENDENCIES: dict[str, frozenset[str]] = {
+    "cann": frozenset({"nixl", "nixl-cu12", "nixl-cu13"}),
+}
 
 # Compare Python environments, not executable realpaths: virtual environments
 # commonly symlink the same binary while exposing different distribution metadata.
@@ -223,12 +226,26 @@ def validate_distributions(distributions: dict, mapping: dict) -> None:
             raise ValueError(message)
 
 
-def fold_dependencies(distributions: dict, mapping: dict) -> dict[str, str]:
+def mapping_for_backend(mapping: dict, backend: str) -> dict:
+    """Exclude dependencies that do not apply to the target backend."""
+    excluded = BACKEND_EXCLUDED_DEPENDENCIES.get(backend)
+    if not excluded:
+        return mapping
+    return {name: aliases for name, aliases in mapping.items() if name not in excluded}
+
+
+def fold_dependencies(
+    distributions: dict,
+    mapping: dict,
+    *,
+    backend: str | None = None,
+) -> dict[str, str]:
     """First matching alias wins; a pattern requires exactly one installed match."""
     validate_mapping(mapping)
-    validate_distributions(distributions, mapping)
+    effective = mapping_for_backend(mapping, backend) if backend else mapping
+    validate_distributions(distributions, effective)
     folded = {}
-    for name, aliases in mapping.items():
+    for name, aliases in effective.items():
         for alias in aliases:
             if alias.endswith("*"):
                 matched = [key for key in distributions if key.startswith(alias[:-1])]
@@ -412,7 +429,7 @@ def collect(
             build["platform"],
             build["backend"],
             build["service"],
-            mapping,
+            mapping_for_backend(mapping, build["backend"]),
             timeout,
         )
         candidate = {**receipt, "status": "succeeded", **result}
@@ -475,7 +492,10 @@ def validate_receipts(
             raise ValueError(message)
         status = receipt.get("status")
         if status == "succeeded":
-            validate_distributions(receipt.get("distributions"), mapping)
+            validate_distributions(
+                receipt.get("distributions"),
+                mapping_for_backend(mapping, build["backend"]),
+            )
             for field in ("interpreter", "prefix"):
                 if not isinstance(receipt.get(field), str) or not receipt[
                     field
@@ -744,7 +764,6 @@ def catalog_dependencies(
         message = "stale or incomplete published manifests"
         raise ValueError(message)
     builds = {receipt["build"]["job"]: receipt["build"] for receipt in receipts}
-    identities = {}
     for tag, jobs in matrix["manifest_jobs"].items():
         actual = inspect_manifest(
             f"{matrix['repository']}:{tag}",
@@ -753,17 +772,17 @@ def catalog_dependencies(
         if actual != published["manifests"][tag]:
             message = f"published tag changed before catalog replacement: {tag}"
             raise ValueError(message)
-        for job in jobs:
-            identities[job] = {
-                "image_manifest_digest": builds[job]["image_digest"],
-                "image_index_digest": actual,
-            }
     dependencies = {
-        receipt["build"]["job"]: fold_dependencies(receipt["distributions"], mapping)
+        receipt["build"]["job"]: fold_dependencies(
+            receipt["distributions"],
+            mapping,
+            backend=receipt["build"]["backend"],
+        )
         for receipt in receipts
         if receipt["status"] == "succeeded"
     }
     if facts is not None:
+        identities: dict[str, dict] = {job: {} for job in builds}
         for job, packages in dependencies.items():
             if {"vllm-router-native", "sgl-router"} & packages.keys():
                 # An installed version alone is not verified launch evidence.
