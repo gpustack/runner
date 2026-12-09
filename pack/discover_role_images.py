@@ -41,6 +41,11 @@ DEFAULT_MIRROR_REGISTRIES = (
     SWR_REGISTRY,
 )
 MOTOR_REPOSITORY = SOURCES["mindie-motor"]
+# Prune MindIE-Motor discovery to Ubuntu 22.04 images for supported Ascend chips
+# (910B = a2, A3 = a3, 950 = a5) so automated discovery/mirroring avoids
+# duplicating openEuler variants.
+MOTOR_ALLOWED_OS = frozenset({"ubuntu22.04"})
+MOTOR_ALLOWED_CHIPS = frozenset({"a2", "a3", "a5"})
 ROUTER_PROGRAM_NAMES = {
     "vllm-router": "vLLM Router",
     "sgl-router": "sgl-router",
@@ -164,6 +169,39 @@ def default_router_role_image(source: str, release: str) -> dict[str, Any]:
     }
 
 
+def default_motor_role_image(
+    release: str,
+    motor: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build default MindIE-Motor Coordinator and KV Conductor program metadata."""
+    program_version = release
+    role_image: dict[str, Any] = {
+        "programs": [
+            {
+                "name": "MindIE-Motor",
+                "version": program_version,
+                "entrypoint": ["python3", "-m", "motor.coordinator.main"],
+                "health_path": "/v1/models",
+                "capabilities": ["conductor_query"],
+                "ports": [
+                    {"name": "management", "inject_to": "files"},
+                    {"name": "prometheus", "inject_to": "files"},
+                ],
+            },
+            {
+                "name": "KV Conductor",
+                "version": program_version,
+                "entrypoint": ["python3", "-m", "motor.kv_conductor"],
+                "health_path": "/health",
+                "capabilities": ["kv_index"],
+            },
+        ],
+    }
+    if motor:
+        role_image["motor"] = motor
+    return role_image
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
@@ -204,6 +242,11 @@ def release_tags(crane: Crane, repository: str) -> list[ReleaseTag]:
         release = fields.pop("release")
         if repository == MOTOR_REPOSITORY:
             fields["engine"] = fields["engine"].replace("_", "-")
+            if (
+                fields["os"] not in MOTOR_ALLOWED_OS
+                or fields["chip"] not in MOTOR_ALLOWED_CHIPS
+            ):
+                continue
             releases.append(ReleaseTag(tag, release, motor=fields))
         else:
             releases.append(ReleaseTag(tag, release, ARCHITECTURES.get(fields["arch"])))
@@ -356,12 +399,22 @@ def discover(
             min_version if min_version is not None else MIN_VERSIONS.get(source_name)
         )
         min_floor = Version(configured_min) if configured_min else None
-        for tag in release_tags(crane, repository):
-            if version is not None:
-                if tag.release != version:
-                    continue
-            elif min_floor is not None and Version(tag.release) < min_floor:
-                continue
+        eligible_tags = [
+            tag
+            for tag in release_tags(crane, repository)
+            if (
+                tag.release == version
+                if version is not None
+                else (min_floor is None or Version(tag.release) >= min_floor)
+            )
+        ]
+        if version is None and any(
+            not Version(tag.release).is_prerelease for tag in eligible_tags
+        ):
+            eligible_tags = [
+                tag for tag in eligible_tags if not Version(tag.release).is_prerelease
+            ]
+        for tag in eligible_tags:
             if (
                 platform
                 and tag.architecture
@@ -1062,9 +1115,12 @@ def _extract_prepared_entries(
                     if candidate.get("index_digest")
                     else None
                 )
-                role_image: dict[str, Any] = {}
-                if isinstance(candidate.get("motor"), dict):
-                    role_image["motor"] = candidate["motor"]
+                role_image = default_motor_role_image(
+                    release,
+                    candidate["motor"]
+                    if isinstance(candidate.get("motor"), dict)
+                    else None,
+                )
                 _upsert(
                     service=matched_source,
                     service_version=release,
@@ -1366,7 +1422,7 @@ def _selected_prepared_candidates(
     records: list[dict[str, Any]],
     *,
     source: str | None = None,
-    include_motor: bool = False,
+    include_motor: bool = True,
     incomplete: list[str] | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     by_key = {_candidate_key(entry): entry for entry in candidates}
@@ -1408,7 +1464,7 @@ def missing_candidate_mirrors(
     records: list[dict[str, Any]],
     *,
     source: str | None = None,
-    include_motor: bool = False,
+    include_motor: bool = True,
     registries: tuple[str, ...] = DEFAULT_MIRROR_REGISTRIES,
 ) -> list[str]:
     """Return sorted upstream:tag@digest references for prepared candidates missing or mismatched on mirror registries."""
@@ -1455,7 +1511,7 @@ def promote_candidates(
     support_records_path: Path,
     supported_doc_path: Path,
     source: str | None = None,
-    include_motor: bool = False,
+    include_motor: bool = True,
     registries: tuple[str, ...] = DEFAULT_MIRROR_REGISTRIES,
 ) -> dict[str, Any]:
     """Stage 2: verify mirrored digests for prepared candidates and promote to router.py.json."""
@@ -1814,8 +1870,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--include-motor",
-        action="store_true",
-        help="Include verified MindIE-Motor prepared candidates during mirror check or promotion.",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include MindIE-Motor prepared candidates during mirror check or promotion (default: true).",
     )
     parser.add_argument("--require-native", action="store_true")
     operation = parser.add_mutually_exclusive_group()
