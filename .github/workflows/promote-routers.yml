@@ -12,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Router sources to mirror and promote (auto = vllm-router + sgl-router)"
+        description: "Router sources to mirror and promote (all = vllm-router + sgl-router + mindie-motor; auto = routers only)"
         required: false
-        default: "auto"
+        default: "all"
         type: choice
         options:
-          - auto
           - all
+          - auto
           - vllm-router
           - sgl-router
           - mindie-motor
@@ -64,12 +64,12 @@ jobs:
       - name: Check missing mirror targets
         id: missing
         env:
-          INPUT_SOURCE: ${{ inputs.source || 'auto' }}
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
         run: |
           router_images=""
           motor_images=""
           if [[ "$INPUT_SOURCE" == "auto" || "$INPUT_SOURCE" == "all" ]]; then
-            router_images="$(python3 pack/discover_role_images.py --missing-mirror-sources)"
+            router_images="$(python3 pack/discover_role_images.py --no-include-motor --missing-mirror-sources)"
           elif [[ "$INPUT_SOURCE" != "mindie-motor" ]]; then
             router_images="$(python3 pack/discover_role_images.py --source "$INPUT_SOURCE" --missing-mirror-sources)"
           fi
@@ -143,15 +143,15 @@ jobs:
       - name: Promote mirrored candidates to router.py.json
         id: promote
         env:
-          INPUT_SOURCE: ${{ inputs.source || 'auto' }}
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
           DISPATCHED_ROUTER_IMAGES: ${{ steps.missing.outputs.router_images }}
           DISPATCHED_MOTOR_IMAGES: ${{ steps.missing.outputs.motor_images }}
         run: |
           set -euo pipefail
           args=(--promote-candidates)
-          if [[ "$INPUT_SOURCE" == "all" ]]; then
-            args+=(--include-motor)
-          elif [[ "$INPUT_SOURCE" != "auto" ]]; then
+          if [[ "$INPUT_SOURCE" == "auto" ]]; then
+            args+=(--no-include-motor)
+          elif [[ "$INPUT_SOURCE" != "all" ]]; then
             args+=(--source "$INPUT_SOURCE")
           fi
           result="$RUNNER_TEMP/promote-result.json"

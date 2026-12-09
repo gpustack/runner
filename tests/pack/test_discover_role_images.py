@@ -434,7 +434,10 @@ def test_oci_platform_manifest_does_not_require_media_type():
 
 def test_motor_variants_keep_the_complete_tag_and_packaging_metadata():
     vllm = "3.3.0b1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12"
-    sglang = "3.3.0b1-sglang0.5.21-a3-openeuler24.03-py3.12"
+    sglang = "3.3.0b1-sglang0.5.21-a3-ubuntu22.04-py3.12"
+    a5 = "3.3.0b1-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12"
+    openeuler = "3.3.0b1-vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12"
+    unsupported_chip = "3.3.0b1-vllm_ascend0.32.0rc1-a1-ubuntu22.04-py3.12"
     result = _discover(
         tags={
             VLLM: [],
@@ -443,12 +446,15 @@ def test_motor_variants_keep_the_complete_tag_and_packaging_metadata():
                 vllm,
                 "",
                 sglang,
+                a5,
+                openeuler,
+                unsupported_chip,
                 "vllm_ascend_deepseek_v4.1_flash-a2-ubuntu22.04-py3.12",
             ],
         },
         objects=[
             (MOTOR, tag, INDEX_DIGEST, _index(("linux", "arm64", ARM64)))
-            for tag in (vllm, sglang)
+            for tag in (vllm, sglang, a5, openeuler, unsupported_chip)
         ],
     )
 
@@ -463,7 +469,7 @@ def test_motor_variants_keep_the_complete_tag_and_packaging_metadata():
                 "engine": "sglang",
                 "engine_version": "0.5.21",
                 "chip": "a3",
-                "os": "openeuler24.03",
+                "os": "ubuntu22.04",
                 "python": "3.12",
             },
         ),
@@ -474,6 +480,17 @@ def test_motor_variants_keep_the_complete_tag_and_packaging_metadata():
                 "engine": "vllm-ascend",
                 "engine_version": "0.32.0rc1",
                 "chip": "a2",
+                "os": "ubuntu22.04",
+                "python": "3.12",
+            },
+        ),
+        (
+            f"{MOTOR}:{a5}",
+            "3.3.0b1",
+            {
+                "engine": "vllm-ascend",
+                "engine_version": "0.32.0rc1",
+                "chip": "a5",
                 "os": "ubuntu22.04",
                 "python": "3.12",
             },
@@ -1003,11 +1020,13 @@ def test_min_versions_defaults_and_clean_slate_bootstrap():
     )["verified"]
     assert verified_sgl == [{"version": "0.1.1"}, {"version": "0.1.0"}]
 
-    # Clean-slate mindie-motor discovery uses PEP 440 prerelease comparison (>= 3.3.0b1).
+    # Clean-slate mindie-motor discovery prefers final releases when any exist
+    # at or above MIN_VERSIONS (3.3.0b1), excluding prereleases.
     motor_tags = [
         "3.2.0-vllm_ascend0.31.0-a2-ubuntu22.04-py3.12",
         "3.3.0a1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
         "3.3.0b1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+        "3.3.0b2-vllm_ascend0.34.0rc1-a2-ubuntu22.04-py3.12",
         "3.3.0-vllm_ascend0.33.0-a2-ubuntu22.04-py3.12",
     ]
     motor_crane = _registry(
@@ -1018,9 +1037,31 @@ def test_min_versions_defaults_and_clean_slate_bootstrap():
         ],
     )
     discovered_motor = discover_fn(motor_crane, source="mindie-motor")
-    assert [entry["release"] for entry in discovered_motor["candidates"]] == [
-        "3.3.0",
+    assert [entry["release"] for entry in discovered_motor["candidates"]] == ["3.3.0"]
+
+    # Explicit version still discovers a prerelease even when final releases exist.
+    pinned_prerelease = discover_fn(
+        motor_crane,
+        source="mindie-motor",
+        version="3.3.0b2",
+    )
+    assert [entry["release"] for entry in pinned_prerelease["candidates"]] == [
+        "3.3.0b2",
+    ]
+
+    # When no final release exists >= MIN_VERSIONS, discovery falls back to prereleases.
+    prerelease_only_tags = motor_tags[:4]
+    prerelease_only_crane = _registry(
+        tags={MOTOR: prerelease_only_tags},
+        objects=[
+            (MOTOR, tag, INDEX_DIGEST, _index(("linux", "arm64", ARM64)))
+            for tag in prerelease_only_tags[2:]
+        ],
+    )
+    discovered_prerelease = discover_fn(prerelease_only_crane, source="mindie-motor")
+    assert [entry["release"] for entry in discovered_prerelease["candidates"]] == [
         "3.3.0b1",
+        "3.3.0b2",
     ]
 
 
@@ -1235,14 +1276,23 @@ def test_stage1_prepare_motor_preserves_curated_programs_and_clears_on_digest_ch
     stored = data["candidates"][0]
     assert stored["variant"] == variant
     assert stored["role_image"]["motor"]["chip"] == "a2"
-    assert "programs" not in stored["role_image"]
+    default_programs = stored["role_image"]["programs"]
+    assert [p["name"] for p in default_programs] == ["MindIE-Motor", "KV Conductor"]
+    assert default_programs[0]["version"] == "3.3.0b1"
+    assert default_programs[1]["version"] == "3.3.0b1"
+    assert default_programs[0]["entrypoint"] == [
+        "python3",
+        "-m",
+        "motor.coordinator.main",
+    ]
+    assert default_programs[1]["entrypoint"] == ["python3", "-m", "motor.kv_conductor"]
 
-    # Maintainer populates role_image.programs after hardware validation.
+    # Maintainer may still override role_image.programs when needed.
     curated_programs = [
         {
             "name": "MindIE-Motor",
             "version": "3.3.0",
-            "entrypoint": ["python3", "-m", "motor.coordinator.main"],
+            "entrypoint": ["python3", "-m", "motor.coordinator.custom"],
         },
     ]
     stored["role_image"]["programs"] = curated_programs
@@ -1260,8 +1310,8 @@ def test_stage1_prepare_motor_preserves_curated_programs_and_clears_on_digest_ch
     unchanged = json.loads(candidates_path.read_text(encoding="utf-8"))["candidates"][0]
     assert unchanged["role_image"]["programs"] == curated_programs
 
-    # When the unpublished candidate's upstream digest changes, programs are
-    # cleared and a warning is written to stderr so fresh validation is required.
+    # When the unpublished candidate's upstream digest changes, stale curated
+    # programs are cleared and reset to the default MindIE-Motor programs.
     capsys.readouterr()
     res = prepare(
         candidates_path=candidates_path,
@@ -1277,7 +1327,7 @@ def test_stage1_prepare_motor_preserves_curated_programs_and_clears_on_digest_ch
     updated = json.loads(candidates_path.read_text(encoding="utf-8"))["candidates"][0]
     assert updated["platforms"] == {"linux/arm64": new_arm64}
     assert updated["image_index_digest"] == new_index
-    assert "programs" not in updated["role_image"]
+    assert updated["role_image"]["programs"] == default_programs
 
 
 def test_stage1_prepare_motor_skips_repushed_published_tag_and_prepares_new_tags(
@@ -1510,7 +1560,12 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
             (f"{swr}/{MIRROR_VLLM}", "v0.1.18", INDEX_DIGEST, _index()),
         ],
     )
-    assert missing_mirrors(drifted_registry, candidates, records) == [
+    assert missing_mirrors(
+        drifted_registry,
+        candidates,
+        records,
+        include_motor=False,
+    ) == [
         f"{VLLM}:v0.1.18@{INDEX_DIGEST}",
     ]
     blocked = promote(
@@ -1519,6 +1574,7 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
         candidates_path=candidates_path,
         support_records_path=support_path,
         supported_doc_path=supported_doc_path,
+        include_motor=False,
     )
     assert blocked["promoted"] == []
     assert blocked["pending_mirrors"] == [f"{VLLM}:v0.1.18@{INDEX_DIGEST}"]
@@ -1539,7 +1595,8 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
         ],
         failures={("digest", f"{swr}/{MIRROR_MOTOR}:{motor_tag}")},
     )
-    # Default promote (without include_motor) promotes vllm-router and leaves motor prepared.
+    # Default promote (include_motor=True) promotes vllm-router and reports
+    # MindIE-Motor's missing SWR mirror as pending in the same run.
     res_router = promote(
         motor_missing_swr_registry,
         catalog_path=catalog_path,
@@ -1549,7 +1606,7 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
     )
     assert res_router == {
         "promoted": ["vllm-router:0.1.18"],
-        "pending_mirrors": [],
+        "pending_mirrors": [f"{MOTOR}:{motor_tag}@{motor_index}"],
         "mirror_conflicts": [],
         "incomplete_platforms": [],
     }
@@ -1564,30 +1621,16 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
     }
     assert updated_records == {"vllm-router": "published", "mindie-motor": "prepared"}
 
-    # Missing SWR mirror for gpustack/mirrored-mindie-motor blocks Motor promotion
-    # and reports the pinned upstream reference for sync-third-party-images.
+    # Missing SWR mirror for gpustack/mirrored-mindie-motor is reported by default
+    # missing_mirrors and blocks Motor promotion until synced.
     assert missing_mirrors(
         motor_missing_swr_registry,
         candidates,
         parse_records(support_path.read_text(encoding="utf-8")),
-        source="mindie-motor",
     ) == [f"{MOTOR}:{motor_tag}@{motor_index}"]
-    motor_blocked = promote(
-        motor_missing_swr_registry,
-        catalog_path=catalog_path,
-        candidates_path=candidates_path,
-        support_records_path=support_path,
-        supported_doc_path=supported_doc_path,
-        source="mindie-motor",
-    )
-    assert motor_blocked == {
-        "promoted": [],
-        "pending_mirrors": [f"{MOTOR}:{motor_tag}@{motor_index}"],
-        "mirror_conflicts": [],
-        "incomplete_platforms": [],
-    }
 
-    # Explicit Motor promotion succeeds once Docker Hub, Quay.io, and SWR all match.
+    # Default promote promotes MindIE-Motor automatically once Docker Hub, Quay.io,
+    # and SWR all match.
     mirrored_registry = _registry(
         tags={},
         objects=[
@@ -1605,7 +1648,6 @@ def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_mo
         candidates_path=candidates_path,
         support_records_path=support_path,
         supported_doc_path=supported_doc_path,
-        source="mindie-motor",
     )
     assert res_motor == {
         "promoted": [f"mindie-motor:3.3.0b1 ({motor_variant})"],
@@ -1847,7 +1889,9 @@ def test_repo_router_catalog_candidates_docs_and_crane_action_are_consistent():
     )
     assert supported_doc == rendered
 
-    # Every published support record matches router.py.json platforms and digests.
+    # Every support record matches router-candidates.json, and every published
+    # record (plus any already-published platform of a prepared record) matches
+    # router.py.json platforms and digests.
     by_coord = {
         (r["service"], r["service_version"], r["variant"], r["platform"]): r
         for r in catalog
@@ -1856,13 +1900,15 @@ def test_repo_router_catalog_candidates_docs_and_crane_action_are_consistent():
         (c["service"], c["service_version"], c["variant"]): c for c in candidates
     }
     for record in records:
-        assert record["status"] == "published"
+        assert record["status"] in {"prepared", "published"}
         key = (record["service"], record["service_version"], record["variant"])
         candidate = by_candidate[key]
         for plat in record["platforms"]:
-            row = by_coord[(*key, plat)]
-            assert row["image_manifest_digest"] == candidate["platforms"][plat]
-            assert row["docker_image"] == candidate["docker_image"]
+            assert plat in candidate["platforms"]
+            if record["status"] == "published" or (*key, plat) in by_coord:
+                row = by_coord[(*key, plat)]
+                assert row["image_manifest_digest"] == candidate["platforms"][plat]
+                assert row["docker_image"] == candidate["docker_image"]
 
     # Composite action pins the exact official crane v0.21.9 SHA-256 digests.
     action_text = (
@@ -2077,8 +2123,11 @@ def test_stage1_prepare_motor_clears_programs_when_a_platform_is_added(
     assert "Cleared role_image.programs" in capsys.readouterr().err
     updated = json.loads(candidates_path.read_text(encoding="utf-8"))["candidates"][0]
     assert updated["platforms"] == {"linux/amd64": AMD64, "linux/arm64": ARM64}
-    # Programs validated on arm64 alone cannot be promoted for amd64.
-    assert "programs" not in updated["role_image"]
+    # Stale custom programs are reset to the default MindIE-Motor programs.
+    assert [p["name"] for p in updated["role_image"]["programs"]] == [
+        "MindIE-Motor",
+        "KV Conductor",
+    ]
 
 
 def test_router_waits_for_every_platform_before_mirroring_or_publishing(tmp_path):
