@@ -32,7 +32,10 @@ RUN <<EOF
 
     for runner in npu_ar_model_runner npu_generation_model_runner; do
         file="${OMNI_SITE}/vllm_omni/platforms/npu/worker/${runner}.py"
-        test -f "${file}"
+        if [[ ! -f "${file}" ]]; then
+            echo "runner file not found: ${file}" >&2
+            exit 1
+        fi
 
         count="$(grep -cE '^[[:space:]]*num_scheduled_tokens_compressed_list,$' "${file}" || true)"
         if [[ "${count}" != "1" ]]; then
