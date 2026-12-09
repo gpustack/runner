@@ -1,0 +1,62 @@
+ARG CANN_VERSION=9.2
+ARG CANN_ARCHS=910b
+ARG VLLM_VERSION=0.30.0
+
+FROM gpustack/runner:cann${CANN_VERSION}-${CANN_ARCHS}-vllm${VLLM_VERSION} AS vllm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+## Remove the stale vLLM Omni NPU unpack line
+##
+## 001_wrong_patch.patch carried two hunks from 2385c82 (2026-06-15) until
+## #421 removed them (2026-11-15). They unpack a fourth name,
+## num_scheduled_tokens_compressed_list, from _prepare_inputs for the DSV4
+## compressed-scheduling era. Every vllm-ascend of the released CANN vLLM
+## 0.30.0 images (0.30.0rc1, 0.30.0) returns the 3-tuple
+## (logits_indices, spec_decode_metadata, total_num_scheduled_tokens)
+## again, so omni model serving fails with
+## "ValueError: not enough values to unpack (expected 4, got 3)".
+## The images built before #421 keep the line; deleting it restores the
+## upstream vllm-omni v0.30.0 (a8576ccb) runner files.
+##
+## The operation asserts the line exists exactly once per runner file and
+## fails otherwise, so an already-fixed or unexpected image never ships as
+## a silent no-op replacement.
+RUN <<EOF
+    # vLLM Omni stale unpack removal
+
+    OMNI_SITE="$(pip show vllm_omni 2>/dev/null | grep '^Location:' | cut -d' ' -f2 || true)"
+    if [[ -z "${OMNI_SITE}" ]]; then
+        echo "vllm-omni is not installed; this image cannot carry the stale line" >&2
+        exit 1
+    fi
+
+    for runner in npu_ar_model_runner npu_generation_model_runner; do
+        file="${OMNI_SITE}/vllm_omni/platforms/npu/worker/${runner}.py"
+        test -f "${file}"
+
+        count="$(grep -cE '^[[:space:]]*num_scheduled_tokens_compressed_list,$' "${file}" || true)"
+        if [[ "${count}" != "1" ]]; then
+            echo "expected one stale unpack line in ${file}, found ${count}" >&2
+            exit 1
+        fi
+
+        sed -i -E '/^[[:space:]]*num_scheduled_tokens_compressed_list,$/d' "${file}"
+
+        if grep -qE '^[[:space:]]*num_scheduled_tokens_compressed_list,$' "${file}"; then
+            echo "stale unpack line survived in ${file}" >&2
+            exit 1
+        fi
+
+        python -m py_compile "${file}"
+    done
+
+    # Review
+    grep -n -B5 -A2 "= self._prepare_inputs(" \
+        "${OMNI_SITE}/vllm_omni/platforms/npu/worker/npu_ar_model_runner.py" \
+        "${OMNI_SITE}/vllm_omni/platforms/npu/worker/npu_generation_model_runner.py"
+EOF
+
+## Entrypoint
+
+WORKDIR /
+ENTRYPOINT [ "tini", "--" ]
