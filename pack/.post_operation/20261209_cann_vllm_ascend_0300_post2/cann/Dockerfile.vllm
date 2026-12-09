@@ -38,7 +38,7 @@ RUN <<EOF
     assert_version() {
         local actual
         actual="$(dist_version "${1}")"
-        if [[ "${actual%%+*}" != "${2}" ]]; then
+        if [[ -z "${actual}" || "${actual%%+*}" != "${2}" ]]; then
             echo "${1}: expected ${2}, found ${actual:-not installed}" >&2
             exit 1
         fi
@@ -47,7 +47,7 @@ RUN <<EOF
     assert_version_any() {
         local actual
         actual="$(dist_version "${1}")"
-        if [[ " ${2} " != *" ${actual%%+*} "* ]]; then
+        if [[ -z "${actual}" || " ${2} " != *" ${actual%%+*} "* ]]; then
             echo "${1}: expected one of [${2}], found ${actual:-not installed}" >&2
             exit 1
         fi
