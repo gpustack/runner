@@ -31,10 +31,14 @@ RUN <<EOF
         python -c "import importlib.metadata; print(importlib.metadata.version('${1}'))" 2>/dev/null || true
     }
 
+    # The upstream images build vLLM from its sdist with
+    # VLLM_TARGET_DEVICE=empty, so the installed vLLM metadata carries a
+    # "+empty" local segment (measured: 0.30.0+empty). Asserts compare the
+    # PEP 440 public version, so local build tags do not fail the line check.
     assert_version() {
         local actual
         actual="$(dist_version "${1}")"
-        if [[ "${actual}" != "${2}" ]]; then
+        if [[ -z "${actual}" || "${actual%%+*}" != "${2}" ]]; then
             echo "${1}: expected ${2}, found ${actual:-not installed}" >&2
             exit 1
         fi
@@ -43,7 +47,7 @@ RUN <<EOF
     assert_version_any() {
         local actual
         actual="$(dist_version "${1}")"
-        if [[ " ${2} " != *" ${actual} "* ]]; then
+        if [[ -z "${actual}" || " ${2} " != *" ${actual%%+*} "* ]]; then
             echo "${1}: expected one of [${2}], found ${actual:-not installed}" >&2
             exit 1
         fi
