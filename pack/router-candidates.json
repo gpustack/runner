@@ -1,4 +1,182 @@
 {
   "schema_version": 1,
-  "candidates": []
+  "candidates": [
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:fe6438a752a9fec1cf28ec5227ab457f5259600e543828e04452d8253ef9d840",
+        "linux/arm64": "sha256:bedc314a34875e192b4660fd15209d35bad38f9ece09cd3ccccb5a88584d2522"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "name": "MindIE-Motor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.coordinator.main"
+            ],
+            "health_path": "/v1/models",
+            "capabilities": [
+              "conductor_query"
+            ],
+            "ports": [
+              {
+                "name": "management",
+                "inject_to": "files"
+              },
+              {
+                "name": "prometheus",
+                "inject_to": "files"
+              }
+            ]
+          },
+          {
+            "name": "KV Conductor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.kv_conductor"
+            ],
+            "health_path": "/health",
+            "capabilities": [
+              "kv_index"
+            ]
+          }
+        ],
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:66f1524b06d2da2f3d1c0bba12a007f981191298da1de9d0df7820db60a9a123"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:b773e3b51110fbd30aa096767eebf20cfe97bf26a4f3d8b09a18b0c26053af5d",
+        "linux/arm64": "sha256:274f79a32d0a38f3950d1328ac5ff99a3d64955be767a94f58a4fd23e3649dff"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "name": "MindIE-Motor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.coordinator.main"
+            ],
+            "health_path": "/v1/models",
+            "capabilities": [
+              "conductor_query"
+            ],
+            "ports": [
+              {
+                "name": "management",
+                "inject_to": "files"
+              },
+              {
+                "name": "prometheus",
+                "inject_to": "files"
+              }
+            ]
+          },
+          {
+            "name": "KV Conductor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.kv_conductor"
+            ],
+            "health_path": "/health",
+            "capabilities": [
+              "kv_index"
+            ]
+          }
+        ],
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:3f7ae844702cb0924c341d412fb2012116c230775dbc284d0bffd2eac8b78ce0"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:827c13800cce59fc62cc4993393ff4347ec22991e5cf5eed2c0ccdf54954cea4",
+        "linux/arm64": "sha256:c304c20f3bc7ca796097bdcffbd65c236d49247fe45417a79ce339171d4f4f51"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "name": "MindIE-Motor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.coordinator.main"
+            ],
+            "health_path": "/v1/models",
+            "capabilities": [
+              "conductor_query"
+            ],
+            "ports": [
+              {
+                "name": "management",
+                "inject_to": "files"
+              },
+              {
+                "name": "prometheus",
+                "inject_to": "files"
+              }
+            ]
+          },
+          {
+            "name": "KV Conductor",
+            "version": "3.3.0",
+            "entrypoint": [
+              "python3",
+              "-m",
+              "motor.kv_conductor"
+            ],
+            "health_path": "/health",
+            "capabilities": [
+              "kv_index"
+            ]
+          }
+        ],
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:5d23621ad24d24cf6c632e10cb1c3ddedb88330855f695d1112eb7334e60869b"
+    }
+  ]
 }

@@ -18,4 +18,7 @@ See [Router support records](router-support-records.md) for the machine-managed 
 
 | Version | Variant | Engine Pairing | Platforms | Image | Status |
 | --- | --- | --- | --- | --- | --- |
+| `3.3.0` | `vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12` | `vllm-ascend` `0.32.0rc1` (a2, ubuntu22.04, py3.12) | linux/amd64, linux/arm64 | `gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12` | prepared |
+| `3.3.0` | `vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12` | `vllm-ascend` `0.32.0rc1` (a3, ubuntu22.04, py3.12) | linux/amd64, linux/arm64 | `gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12` | prepared |
+| `3.3.0` | `vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12` | `vllm-ascend` `0.32.0rc1` (a5, ubuntu22.04, py3.12) | linux/amd64, linux/arm64 | `gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12` | prepared |
 <!-- supported-routers:end -->
