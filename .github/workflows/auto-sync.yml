@@ -69,7 +69,6 @@ jobs:
         id: main_ref
         env:
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_SHA: ${{ github.sha }}
           DISPATCH_REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -79,17 +78,6 @@ jobs:
             exit 1
           fi
           MAIN_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
-          # A replayed event keeps its original github.sha while the checkout tracks current
-          # main; refuse trigger events with a stale anchor before paying for the run.
-          case "${EVENT_NAME}" in
-            schedule|workflow_dispatch|repository_dispatch|release)
-              if [[ "${EVENT_SHA}" != "${MAIN_SHA}" ]]; then
-                echo "Refusing stale ${EVENT_NAME} event: event anchor ${EVENT_SHA} no longer matches ${DEFAULT_BRANCH} head ${MAIN_SHA}." >&2
-                echo "Re-dispatch Auto Sync from refs/heads/${DEFAULT_BRANCH} instead of re-running the old event." >&2
-                exit 1
-              fi
-              ;;
-          esac
           echo "sha=${MAIN_SHA}" >> "${GITHUB_OUTPUT}"
       - name: Fetch PR head
         if: github.event_name == 'issue_comment'
@@ -181,7 +169,7 @@ jobs:
           crane version
       - name: Run Loopwright
         id: loopwright
-        uses: gpustack/loopwright@6b35a71dd0c29116a47c72e5e2fa0e7199720d3e # v0.0.6
+        uses: gpustack/loopwright@edf522732a47bc27e4dd00765bb99cd5d1cea900 # v0.0.8
         with:
           taskpack-path: .auto-sync/taskpack.yaml
           mode: auto
@@ -189,6 +177,7 @@ jobs:
           allow-workflow-writes: 'false'
           event-name: ${{ github.event_name }}
           event-path: ${{ github.event_path }}
+          base-revision: ${{ steps.main_ref.outputs.sha }}
           run-root: ${{ runner.temp }}/loopwright-runs
           run-id: auto-sync-${{ github.run_id }}-${{ github.run_attempt }}
           storage-profile: actions-basic
@@ -198,7 +187,6 @@ jobs:
           dry-run: ${{ inputs.dry-run && 'true' || 'false' }}
           force: ${{ (inputs.force || inputs.pack-run-url != '') && 'true' || 'false' }}
         env:
-          GITHUB_SHA: ${{ steps.main_ref.outputs.sha }}
           LOOPWRIGHT_PROVIDER_TOKEN: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_CODEREVIEW_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_RUNNER_AUTOSYNC_LLM_AUTH_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PACK_RUN_URL: ${{ inputs.pack-run-url }}
