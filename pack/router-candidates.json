@@ -177,6 +177,52 @@
         }
       },
       "image_index_digest": "sha256:5d23621ad24d24cf6c632e10cb1c3ddedb88330855f695d1112eb7334e60869b"
+    },
+    {
+      "service": "sgl-router",
+      "service_version": "0.1.0",
+      "variant": "",
+      "upstream_image": "lmsysorg/sgl-router:v0.1.0",
+      "docker_image": "gpustack/mirrored-sgl-router:v0.1.0",
+      "platforms": {
+        "linux/amd64": "sha256:907d2519d4224a4d12c19214631b4b56bb8e7717b33cad0a90160a27e3f7c749",
+        "linux/arm64": "sha256:672e1ef16f035fd7083e0acfe805e53583a677d0f95b181bacb9c628aeecea2d"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "entrypoint": [
+              "/usr/local/bin/sgl-router"
+            ],
+            "name": "sgl-router",
+            "version": "0.1.0"
+          }
+        ]
+      },
+      "image_index_digest": "sha256:461d547638d07c7f6097d4809823239bc932a58b3af869fb3e2a4f548dee969f"
+    },
+    {
+      "service": "vllm-router",
+      "service_version": "0.1.17",
+      "variant": "",
+      "upstream_image": "vllm/vllm-router:v0.1.17",
+      "docker_image": "gpustack/mirrored-vllm-router:v0.1.17",
+      "platforms": {
+        "linux/amd64": "sha256:cee5be1e3befa8784aa38ad1dfdfce5c121a9d067026d441988e25415404ba2e",
+        "linux/arm64": "sha256:9bb911e0dcd2d86352537bc79873b0845411c73c37118063a636e73c8b6e149b"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "entrypoint": [
+              "/usr/local/bin/vllm-router"
+            ],
+            "name": "vLLM Router",
+            "version": "0.1.17"
+          }
+        ]
+      },
+      "image_index_digest": "sha256:1128e09f5dc92b201753bc2f306488942d608ec747410f6c207354f0bf377c42"
     }
   ]
 }
