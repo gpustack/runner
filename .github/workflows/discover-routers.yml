@@ -117,74 +117,66 @@ jobs:
           if-no-files-found: error
 
   prepare:
-    name: Prepare ${{ matrix.source }} candidates
+    name: Prepare router candidates
     needs: [inputs, discover]
     # Run after partial discovery failures, but never after rejected inputs.
     if: always() && !cancelled() && needs.inputs.result == 'success' && github.repository == 'gpustack/runner' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - source: vllm-router
-            title: "chore(router): prepare verified vLLM Router candidates"
-            review: "Stage 1 Prepare PR: review the digest-pinned vLLM Router candidates and prepared support records. Merging this PR triggers Promote Routers to dispatch mirror sync; once the mirrored images verify, promotion opens the Publish PR (on the next scheduled or manual run if sync is still in progress)."
-          - source: sgl-router
-            title: "chore(router): prepare verified SGLang Router candidates"
-            review: "Stage 1 Prepare PR: review the digest-pinned SGLang Router candidates and prepared support records. Merging this PR triggers Promote Routers to dispatch mirror sync; once the mirrored images verify, promotion opens the Publish PR (on the next scheduled or manual run if sync is still in progress)."
-          - source: mindie-motor
-            title: "chore(router): prepare MindIE-Motor candidates"
-            review: "Stage 1 Prepare PR: review discovered MindIE-Motor tags, verify Coordinator and KV Conductor compatibility, populate role_image.programs in pack/router-candidates.json, and trigger Promote Routers manually after hardware validation."
     steps:
       - name: Checkout
-        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
         uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: main
       - name: Download successful discovery results
-        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
         uses: actions/download-artifact@v4
         with:
-          pattern: router-discovery-${{ matrix.source }}-*
-          merge-multiple: true
+          pattern: router-discovery-*
+          merge-multiple: false
           path: ${{ runner.temp }}/router-discovery-results
       - name: Install Python dependencies
-        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-packaging
           python3 -c 'import packaging.version'
       - name: Prepare candidate records
         id: prepare
-        if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
         env:
-          ROUTER_SOURCE: ${{ matrix.source }}
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
         run: |
+          set -euo pipefail
           results="$RUNNER_TEMP/router-discovery-results"
-          receipts=()
-          if [[ "$ROUTER_SOURCE" == mindie-motor ]]; then
-            if [[ -f "$results/candidates.json" ]]; then
-              receipts+=("$results/candidates.json")
-            fi
+          if [[ "$INPUT_SOURCE" == "all" ]]; then
+            sources=(vllm-router sgl-router mindie-motor)
           else
-            for arch in amd64 arm64; do
-              if [[ -f "$results/$arch.json" ]]; then
-                receipts+=("$results/$arch.json")
-              else
-                echo "::warning::Partial $ROUTER_SOURCE discovery: missing $arch receipt."
+            sources=("$INPUT_SOURCE")
+          fi
+          for src in "${sources[@]}"; do
+            receipts=()
+            if [[ "$src" == "mindie-motor" ]]; then
+              receipt="$results/router-discovery-mindie-motor-candidates/candidates.json"
+              if [[ -f "$receipt" ]]; then
+                receipts+=("$receipt")
               fi
-            done
-          fi
-          if [[ "${#receipts[@]}" -eq 0 ]]; then
-            echo "Skipping $ROUTER_SOURCE prepare: no discovery receipts available."
-            exit 0
-          fi
-          python3 pack/discover_role_images.py \
-            --source "$ROUTER_SOURCE" \
-            --prepare-candidates "${receipts[@]}"
+            else
+              for arch in amd64 arm64; do
+                receipt="$results/router-discovery-${src}-${arch}/${arch}.json"
+                if [[ -f "$receipt" ]]; then
+                  receipts+=("$receipt")
+                else
+                  echo "::warning::Partial $src discovery: missing $arch receipt."
+                fi
+              done
+            fi
+            if [[ "${#receipts[@]}" -eq 0 ]]; then
+              echo "Skipping $src prepare: no discovery receipts available."
+              continue
+            fi
+            python3 pack/discover_role_images.py \
+              --source "$src" \
+              --prepare-candidates "${receipts[@]}"
+          done
           if [[ -n "$(git status --short -- gpustack_runner/router.py.json)" ]]; then
             echo "::error::Stage 1 prepare must never modify gpustack_runner/router.py.json." >&2
             exit 1
@@ -206,13 +198,13 @@ jobs:
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ steps.token.outputs.token }}
-          branch: automation/router-prepare-${{ matrix.source }}
+          branch: automation/router-prepare
           delete-branch: true
           signoff: true
           add-paths: |
             pack/router-candidates.json
             docs/router-support-records.md
             docs/supported-routers.md
-          commit-message: ${{ matrix.title }}
-          title: ${{ matrix.title }}
-          body: ${{ matrix.review }}
+          commit-message: "chore(router): prepare router candidates"
+          title: "chore(router): prepare router candidates"
+          body: "Stage 1 Prepare PR: review the digest-pinned router candidates (vLLM Router, SGLang Router, and MindIE-Motor) and prepared support records. Merging this PR triggers Promote Routers to dispatch mirror sync to Docker Hub, Quay.io, and SWR; once the mirrored images verify, promotion opens the Publish PR (on the next scheduled or manual run if sync is still in progress)."
