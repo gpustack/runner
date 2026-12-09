@@ -117,7 +117,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -142,7 +142,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -285,7 +285,7 @@
           "torch-npu": "2.10.0.post4",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0rc1",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.15"
         }
@@ -310,7 +310,7 @@
           "torch-npu": "2.10.0.post4",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0rc1",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.15"
         }
@@ -1425,7 +1425,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -1450,7 +1450,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -1475,7 +1475,7 @@
           "torch-npu": "2.10.0.post4",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0rc1",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.15"
         }
@@ -1500,7 +1500,7 @@
           "torch-npu": "2.10.0.post4",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0rc1",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.15"
         }
@@ -2316,7 +2316,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -2338,7 +2338,7 @@
           "torch-npu": "2.10.0.post7",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
@@ -2360,7 +2360,7 @@
           "torch-npu": "2.10.0.post4",
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
-          "vllm-ascend": "0.30.0rc1",
+          "vllm-ascend": "0.30.0.post2",
           "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.15"
         }
