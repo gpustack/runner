@@ -8,11 +8,13 @@ See [Router support records](router-support-records.md) for the machine-managed 
 
 | Version | Platforms | Image | Status |
 | --- | --- | --- | --- |
+| `0.1.17` | linux/amd64, linux/arm64 | `gpustack/mirrored-vllm-router:v0.1.17` | prepared |
 
 ### SGLang Router
 
 | Version | Platforms | Image | Status |
 | --- | --- | --- | --- |
+| `0.1.0` | linux/amd64, linux/arm64 | `gpustack/mirrored-sgl-router:v0.1.0` | prepared |
 
 ### MindIE-Motor
 
