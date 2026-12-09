@@ -22,9 +22,15 @@ rules:
       - "CANN_VERSION=9.1"
       - "CANN_ARCHS=a3"
       - "VLLM_VERSION=0.30.0"
+  # The released cann9.1-310p-vllm0.30.0 tag carries only a linux/arm64
+  # child; its manifest has no linux/amd64 entry, so an amd64 rule cannot
+  # resolve the base image. The catalog's amd64 row predates this
+  # operation and stays untouched.
   - backend: "cann"
     services:
       - "vllm"
+    platforms:
+      - "linux/arm64"
     args:
       - "CANN_VERSION=9.1"
       - "CANN_ARCHS=310p"
