@@ -15,4 +15,5 @@ Use `-` for an absent variant. Rows with the same `(Service, Version, Variant)` 
 <!-- router-support-records:start -->
 | Service | Version | Variant | Platforms | Status |
 | --- | --- | --- | --- | --- |
+| vllm-router | 0.1.17 | - | linux/amd64, linux/arm64 | prepared |
 <!-- router-support-records:end -->
