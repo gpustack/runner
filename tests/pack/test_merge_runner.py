@@ -232,19 +232,6 @@ def _merged(pack: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _published_identity(tmp_path, job=BUILD_JOB):
-    build = json.loads(
-        (
-            tmp_path / "artifacts" / f"builds-{job['platform_tag']}" / "build.json"
-        ).read_text(),
-    )
-    publication = json.loads((tmp_path / "manifests.json").read_text())
-    return {
-        "image_manifest_digest": build["build"]["image_digest"],
-        "image_index_digest": publication["manifests"][job["tag"]],
-    }
-
-
 def _maintenance_workspace(tmp_path, entries):
     pack = _workspace(tmp_path, entries)
     for name in ("merge_runner.sh", "prune_runner.sh", "discard_runner.sh"):
@@ -493,10 +480,11 @@ def test_rebuilt_runner_drops_stale_router_verification(tmp_path, operation):
     row = dict(
         ENTRY,
         dependencies={"vllm-router-native": "0.1.18"},
-        **_published_identity(tmp_path),
         bundles=[],
     )
     assert _merged(pack) == [row]
+    assert "image_manifest_digest" not in _merged(pack)[0]
+    assert "image_index_digest" not in _merged(pack)[0]
     fixture = (
         tmp_path / "tests/gpustack_runner/fixtures/test_list_runners_by_backend.json"
     )
@@ -525,7 +513,7 @@ def test_disabled_collection_removes_old_dependencies(tmp_path, operation):
     artifacts = _publication(tmp_path, [BUILD_JOB], unknown=True)
     result = _run(pack, [BUILD_JOB], artifacts, operation, allow_unknown=True)
     assert result.returncode == 0, result.stderr
-    assert _merged(pack) == [dict(ENTRY, **_published_identity(tmp_path))]
+    assert _merged(pack) == [ENTRY]
 
 
 def test_post_operation_updates_in_place_without_adding(tmp_path):
@@ -555,9 +543,25 @@ def test_post_operation_updates_in_place_without_adding(tmp_path):
     assert {k: v for k, v in updated.items() if k != "dependencies"} == dict(
         ENTRY,
         note="keep",
-        **_published_identity(tmp_path),
     )
+    assert "image_manifest_digest" not in updated
+    assert "image_index_digest" not in updated
     assert by_image["gpustack/runner:cuda13.0-vllm0.28.0"] == untouched
+
+
+def test_post_operation_with_unchanged_dependencies_leaves_catalog_unchanged(tmp_path):
+    """A post operation that does not change tracked dependencies produces no catalog diff."""
+    existing = dict(ENTRY, dependencies={"lmcache": "0.5.4", "torch": "2.9.0"})
+    pack = _workspace(tmp_path, [existing])
+    dependencies_dir = _probe(
+        tmp_path,
+        BUILD_JOB["platform_tag"],
+        {"lmcache": "0.5.4", "torch": "2.9.0"},
+    )
+
+    result = _run(pack, [BUILD_JOB], dependencies_dir, post_operation="hotfix")
+    assert result.returncode == 0, result.stderr
+    assert _merged(pack) == [existing]
 
 
 def test_post_operation_fails_on_a_tag_that_addresses_no_entry(tmp_path):
@@ -629,8 +633,8 @@ def test_each_platform_has_its_own_dependencies_and_untouched_rows_survive(tmp_p
     }
     for job in (BUILD_JOB, arm):
         actual = actual_by_platform[job["platform"]]
-        expected = _published_identity(tmp_path, job)
-        assert {key: actual[key] for key in expected} == expected
+        assert "image_manifest_digest" not in actual
+        assert "image_index_digest" not in actual
 
 
 @pytest.mark.parametrize("operation", ["", "repair"])
@@ -647,7 +651,7 @@ def test_catalog_larger_than_linux_argument_limit(tmp_path, operation):
     result = _run(pack, [BUILD_JOB], artifacts, operation)
 
     assert result.returncode == 0, result.stderr
-    rebuilt = dict(ENTRY, dependencies={}, **_published_identity(tmp_path))
+    rebuilt = dict(ENTRY, dependencies={})
     assert _merged(pack) == [rebuilt, *history]
 
 

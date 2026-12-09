@@ -30,11 +30,16 @@ For CUDA and CANN vLLM builds with the Rust Router, the collector checks that
 of `vllm-router --version` as `vllm-router-native`.
 The map can still describe `gpustack-kv-event-sources` on older images that include it.
 
-During catalog merge, Pack adds `image_manifest_digest` and `image_index_digest`
-to the matching Runner row. If an engine image contains a native Router, Pack
-records the measured version and an empty `bundles` list to indicate that a
-standalone launch contract has not been verified in that image. Existing bundle
-records on untouched historical images remain readable.
+During catalog merge, Pack verifies the published manifest digests against the
+build receipts without writing mutable `image_manifest_digest` or
+`image_index_digest` fields into `gpustack_runner/runner.py.json`, so in-place
+post operations do not churn the catalog when dependency versions are unchanged.
+Backend-irrelevant packages are also excluded from probing and catalog output
+(for example, `nixl`, `nixl-cu12`, and `nixl-cu13` are skipped for `cann`
+builds). If an engine image contains a native Router, Pack records the measured
+version and an empty `bundles` list to indicate that a standalone launch
+contract has not been verified in that image. Existing bundle records on
+untouched historical images remain readable.
 
 Discover verifies the official standalone Router executable and required CLI options
 at the upstream platform digest. Verified standalone Router and MindIE-Motor entries
