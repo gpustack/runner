@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "summary": "Chase SGLang 0.5.23 -> 1.0.0 for cuda/sglang (v1.0.0-cu130 image, torch 2.14.1 unchanged), rocm/sglang (v1.0.0-rocm10-mi30x image, ROCm 10.0.0, torch 2.11.0, Python 3.12, hipcc via the wheel SDK) and cann/sglang (quay.io/ascend/sglang v1.0.0-cann9.1.0-{a3,950} images, CANN 9.1.0 and torch 2.10.0 unchanged); chase vllm-ascend v0.32.0rc1 -> v0.34.0rc1 paired with stable vLLM 0.34.0 on CANN 9.3.0 for cann/vllm (mooncake 0.3.14.post1, hixl v9.3.0-beta.1, vllm-omni v0.34.0rc1 commit 709dc427; the dp-ray and omni-argv patches are re-aligned to the 0.34.0 sources and the obsolete humming-stub patch is removed). cuda/vllm and rocm/vllm stay unchanged: vLLM 0.34.0 is published in the catalog and upstream reports up_to_date, and LMCache 0.5.6 remains identical across all four CUDA/ROCm recipes.",
+  "summary": "vLLM v0.35.0 is available upstream but blocked for cuda/vllm and rocm/vllm: all v0.35.0 release images (CUDA 13.2.1 default build and ROCm 10.1) move from Python 3.12 to Python 3.14 while the recipes' pinned ray 2.54.0 supports only Python 3.10-3.13 (ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init for gpustack split containers, and Python 3.14 support only arrives in ray 2.61.0), and vllm-omni has no 0.35-aligned release or main-branch commit (main requires Python < 3.14). Both recipes stay at vLLM 0.34.0 with LMCache 0.5.6 identical across all four CUDA/ROCm recipes, vllm-router 0.1.17 (v0.1.18 has no PyPI distribution), and the 0.34.0-aligned patches; the dp-ray patch was additionally re-verified to apply to the v0.35.0 sources. SGLang is up_to_date at v1.0.0 and vllm-ascend's newest releases (v0.30.0.post1/.post2) sit on the 0.30 line below the published v0.34.0rc1 base, so cuda/sglang, rocm/sglang, cann/vllm and cann/sglang are unchanged. No recipe, matrix, patch or support-record changes.",
   "versions": {
     "vllm": "v0.34.0",
     "sglang": "v1.0.0",
@@ -8,19 +8,30 @@
   },
   "subscriptions": {
     "cuda/vllm": {
-      "status": "unchanged",
+      "status": "blocked",
       "engine_version": "0.34.0",
       "plugin_version": null,
-      "reason": "vLLM 0.34.0 is already published for cuda/13.0 in gpustack_runner/runner.py.json and docs/support-records.md, and upstream vllm reports up_to_date at v0.34.0. No shared companion pin moved (LMCache stays 0.5.6, fastokens 0.3.6 unchanged), so the recipe keeps its baseline pins and patches.",
+      "reason": "vLLM 0.35.0 is the only release line strictly above the published 0.34.0 base, but the bump is blocked by an unresolvable Python/ray conflict: the v0.35.0 release images (vllm/vllm-openai:v0.35.0, default CUDA 13.2.1 build) run Python 3.14 (docker/versions.json pins PYTHON_VERSION 3.14 and docker/Dockerfile ARG PYTHON_VERSION=3.14; no Python 3.12 image variant is published), while the recipe's pinned ray 2.54.0 supports only Python 3.10-3.13 (SUPPORTED_PYTHONS in ray-2.54.0 python/setup.py; no cp314 wheels exist and its build() refuses Python 3.14) and every ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init when the driver has no co-located raylet (gpustack split containers) - the recorded pin reason - with Python 3.14 support only arriving in ray 2.61.0. vllm-omni is equally unavailable for 0.35.0: no 0.35-aligned tag exists and main requires-python >=3.11,<3.14, and the open rebase vllm-omni#11874 itself states the v0.35.0 images ship Python 3.14 while Omni requires <3.14. The recipe therefore keeps vLLM 0.34.0, ray 2.54.0, LMCache 0.5.6 (identical across all four CUDA/ROCm recipes), vllm-router 0.1.17 and the 0.34.0-aligned patches. The router stays at 0.1.17 because vllm-project/router tagged v0.1.18 (2026-11-30) but its release notes state PyPI has no distribution for vllm-router==0.1.18 while the recipe installs the router from PyPI, so 0.1.17 remains the newest installable release and is already measured in the published 0.34.0 images.",
       "packages": [
         {
           "name": "lmcache",
           "version": "0.5.6",
           "decision": "retain",
-          "reason": "vLLM 0.34.0's kv-connector requirements pin lmcache >= 0.5.6 and 0.5.6 is the newest stable release; retained identical to cuda/sglang, rocm/vllm and rocm/sglang because the MP wire protocol has no version handshake.",
+          "reason": "Retained because the 0.35.0 engine bump is blocked; the upgrade target is pinned by vLLM 0.35.0's kv_connectors.txt as lmcache == 0.5.7.post1 (a stable release shipping cp310-cp314 wheels for x86_64 and aarch64, build-system grpcio pins unchanged at 1.78.0), which becomes the shared pin across cuda/vllm, cuda/sglang, rocm/vllm and rocm/sglang only when the engine line moves.",
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/kv_connectors.txt",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt",
+            "https://github.com/LMCache/LMCache/releases/tag/v0.5.7.post1",
             "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
+          ]
+        },
+        {
+          "name": "vllm-omni",
+          "version": "709dc427ef59b9a1a1e0b092efd0236d3f70f723",
+          "decision": "source",
+          "reason": "Retained at the v0.34.0rc1 tag commit: no vllm-omni release or main-branch commit declares vLLM 0.35.0 compatibility (tags stop at v0.34.0, main requires-python >=3.11,<3.14, and rebase PR #11874 is open and pins its Docker bases to the Python 3.12 v0.34.0 images), so the pin cannot move with the blocked engine line.",
+          "sources": [
+            "https://github.com/vllm-project/vllm-omni/pull/11874",
+            "https://github.com/vllm-project/vllm-omni/blob/709dc427ef59b9a1a1e0b092efd0236d3f70f723/vllm_omni/patch.py"
           ]
         }
       ],
@@ -28,17 +39,18 @@
         {
           "path": "pack/cuda/patches/vllm/001_wrong_dp_ray.patch",
           "disposition": "retain",
-          "reason": "Component version unchanged: the baseline patch was re-verified against vLLM v0.34.0 when the published 0.34.0 images were prepared (context matches, git apply --check clean).",
+          "reason": "Recipe unchanged at vLLM 0.34.0, so the baseline patch stays; additionally re-verified against the exact v0.35.0 sources for a future unblock by staging vllm/utils/network_utils.py at v0.35.0 and running git apply --check (both hunks apply with matching context).",
           "versions": ["0.34.0"],
           "platforms": ["linux/amd64", "linux/arm64"],
           "sources": [
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/utils/network_utils.py",
             "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
           ]
         },
         {
           "path": "pack/cuda/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
-          "reason": "Component version unchanged: the baseline patch is aligned to vllm-omni v0.34.0rc1 (commit 709dc427) and applies cleanly to its patch.py loop.",
+          "reason": "Component version unchanged: the patch is aligned to vllm-omni commit 709dc427 (the v0.34.0rc1 tag commit) and applies cleanly to its patch.py loop; the omni pin does not move while the engine line is blocked.",
           "versions": ["0.34.0rc1"],
           "platforms": ["linux/amd64", "linux/arm64"],
           "sources": [
@@ -47,48 +59,55 @@
         }
       ],
       "sources": [
-        "https://github.com/vllm-project/vllm/releases/tag/v0.34.0"
+        "https://github.com/vllm-project/vllm/releases/tag/v0.35.0",
+        "https://github.com/vllm-project/vllm/blob/v0.35.0/docker/versions.json",
+        "https://github.com/vllm-project/vllm/blob/v0.35.0/docker/Dockerfile",
+        "https://github.com/ray-project/ray/blob/ray-2.54.0/python/setup.py",
+        "https://github.com/ray-project/ray/blob/ray-2.61.0/python/setup.py",
+        "https://github.com/ray-project/ray/pull/61029",
+        "https://github.com/vllm-project/router/releases/tag/v0.1.18",
+        "https://github.com/vllm-project/vllm-omni/pull/11874"
       ]
     },
     "cuda/sglang": {
-      "status": "ready",
+      "status": "unchanged",
       "engine_version": "1.0.0",
       "plugin_version": null,
-      "reason": "SGLang 0.5.23 -> 1.0.0 is the lowest release line strictly above the recorded base (0.5.23) and 1.0.0 is the highest version on that line. The v1.0.0-cu130 image (Python 3.12, CUDA 13.0.3, torch 2.14.1 - same as the 0.5.23 base) is published by the v1.0.0 release workflow with the same v{version}-cu130 tag scheme, and python/pyproject.toml at the tag pins torch==2.14.1. LMCache stays source-built at 0.5.6: SGLang 1.0's mem_cache/storage/lmcache/lmcache_unified_radix_cache.py imports lmcache.integration.sglang.lmcache_mp_metadata and unified_lmcache_mp_connector, both shipped by 0.5.6, and the pin stays identical to the vLLM recipes. Postprocess review list updated to the 1.0.0 package names (sglang-kernel, sgl-deep-ep, sgl-deep-gemm; the router is a binary and flash-attn is no longer a default dependency).",
+      "reason": "SGLang v1.0.0 is the newest stable upstream release and upstream reports up_to_date at v1.0.0, which is already published for cuda/13.0 (v1.0.0-cu130 base, torch 2.14.1, Python 3.12). The shared LMCache pin did not move because the cuda/vllm 0.35.0 chase is blocked, so LMCache stays source-built at 0.5.6 identical to all four CUDA/ROCm recipes and the recipe keeps its baseline pins and patches.",
       "packages": [
         {
           "name": "lmcache",
           "version": "0.5.6",
           "decision": "retain",
-          "reason": "SGLang 1.0's unified radix cache integration imports lmcache.integration.sglang.lmcache_mp_metadata and unified_lmcache_mp_connector, both shipped by the 0.5.6 release; retained identical to cuda/vllm, rocm/vllm and rocm/sglang because the MP wire protocol has no version handshake, and the SGLang base ships no lmcache so it stays source-built.",
+          "reason": "SGLang 1.0.0 is unchanged and the shared pin did not move, so 0.5.6 stays identical to cuda/vllm, rocm/vllm and rocm/sglang (the MP wire protocol has no version handshake) and stays source-built because the SGLang base ships no lmcache; 0.5.7.post1 was verified to still export the SGLang unified-radix-cache integration surface SGLang 1.0.0 imports (lmcache.integration.sglang.lmcache_mp_metadata with LMCacheExternalFlow/LMCachePendingStore and unified_lmcache_mp_connector with the full UnifiedLMCacheMPConnector API) for the future lockstep bump.",
           "sources": [
             "https://github.com/sgl-project/sglang/blob/v1.0.0/python/sglang/srt/mem_cache/storage/lmcache/lmcache_unified_radix_cache.py",
-            "https://github.com/LMCache/LMCache/blob/v0.5.6/lmcache/integration/sglang/unified_lmcache_mp_connector.py",
-            "https://github.com/LMCache/LMCache/blob/v0.5.6/lmcache/integration/sglang/lmcache_mp_metadata.py"
+            "https://github.com/LMCache/LMCache/blob/v0.5.7.post1/lmcache/integration/sglang/unified_lmcache_mp_connector.py",
+            "https://github.com/LMCache/LMCache/blob/v0.5.7.post1/lmcache/integration/sglang/lmcache_mp_metadata.py",
+            "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
           ]
         }
       ],
       "patches": [],
       "sources": [
         "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/.github/workflows/release-docker.yml",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/docker/Dockerfile",
         "https://github.com/sgl-project/sglang/blob/v1.0.0/python/pyproject.toml"
       ]
     },
     "rocm/vllm": {
-      "status": "unchanged",
+      "status": "blocked",
       "engine_version": "0.34.0",
       "plugin_version": null,
-      "reason": "vLLM 0.34.0 is already published for rocm/10.0 in gpustack_runner/runner.py.json and docs/support-records.md, and upstream vllm reports up_to_date at v0.34.0. No shared companion pin moved (LMCache 0.5.6 and mooncake 0.3.14 unchanged, the vllm-openai-rocm 0.34.0 image still pins mooncake 0.3.14), so the recipe keeps its baseline pins and patches.",
+      "reason": "vLLM 0.35.0 is the only release line strictly above the published 0.34.0 base, but the bump is blocked by an unresolvable Python/ray conflict: the v0.35.0 ROCm release image (vllm/vllm-openai-rocm:v0.35.0, ROCm 10.1 with torch 2.13.0+rocm10.1.0 on TheRock's SDK stack) is also Python 3.14 - all v0.35.0 release images move from Python 3.12 to Python 3.14 - while the recipe's pinned ray 2.54.0 supports only Python 3.10-3.13 (SUPPORTED_PYTHONS in ray-2.54.0 python/setup.py; no cp314 wheels exist and its build() refuses Python 3.14) and every ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init when the driver has no co-located raylet (gpustack split containers) - the recorded pin reason - with Python 3.14 support only arriving in ray 2.61.0. vllm-omni is equally unavailable for 0.35.0 (no 0.35-aligned tag, main requires-python >=3.11,<3.14, rebase PR #11874 still open). The recipe therefore keeps vLLM 0.34.0, ray 2.54.0, LMCache 0.5.6, mooncake 0.3.14 and the 0.34.0-aligned patches.",
       "packages": [
         {
           "name": "lmcache",
           "version": "0.5.6",
           "decision": "retain",
-          "reason": "vLLM 0.34.0's kv-connector requirements pin lmcache >= 0.5.6 and 0.5.6 is the newest stable release; retained identical to cuda/vllm, cuda/sglang and rocm/sglang because the MP wire protocol has no version handshake.",
+          "reason": "Retained because the 0.35.0 engine bump is blocked; the upgrade target is pinned by vLLM 0.35.0's kv_connectors.txt as lmcache == 0.5.7.post1, and the 0.35.0 ROCm image itself builds LMCache 0.5.7.post1 from source (docker/Dockerfile.rocm), which becomes the shared four-recipe pin only when the engine line moves.",
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/kv_connectors.txt",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/docker/Dockerfile.rocm",
             "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
           ]
         },
@@ -96,9 +115,19 @@
           "name": "mooncake",
           "version": "0.3.14",
           "decision": "retain",
-          "reason": "The vllm-openai-rocm v0.34.0 image still pins mooncake-transfer-engine 0.3.14 and the KV connector support is unchanged, so the baseline pin is kept.",
+          "reason": "vLLM 0.35.0's kv_connectors.txt still pins mooncake-transfer-engine == 0.3.14 and the ROCm 10.1 image installs the mooncake-transfer-engine-rocm wheel of that version, so the pin is unchanged for the blocked engine line either way.",
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/kv_connectors.txt"
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt"
+          ]
+        },
+        {
+          "name": "vllm-omni",
+          "version": "709dc427ef59b9a1a1e0b092efd0236d3f70f723",
+          "decision": "source",
+          "reason": "Retained at the v0.34.0rc1 tag commit: no vllm-omni release or main-branch commit declares vLLM 0.35.0 compatibility (tags stop at v0.34.0, main requires-python >=3.11,<3.14, and rebase PR #11874 is still open), so the pin cannot move with the blocked engine line.",
+          "sources": [
+            "https://github.com/vllm-project/vllm-omni/pull/11874",
+            "https://github.com/vllm-project/vllm-omni/blob/709dc427ef59b9a1a1e0b092efd0236d3f70f723/vllm_omni/patch.py"
           ]
         }
       ],
@@ -106,17 +135,18 @@
         {
           "path": "pack/rocm/patches/vllm/001_wrong_dp_ray.patch",
           "disposition": "retain",
-          "reason": "Component version unchanged: the baseline patch was re-verified against vLLM v0.34.0 when the published 0.34.0 images were prepared (context matches, git apply --check clean).",
+          "reason": "Recipe unchanged at vLLM 0.34.0, so the baseline patch stays; additionally re-verified against the exact v0.35.0 sources for a future unblock by staging vllm/utils/network_utils.py at v0.35.0 and running git apply --check (both hunks apply with matching context).",
           "versions": ["0.34.0"],
           "platforms": ["linux/amd64"],
           "sources": [
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/utils/network_utils.py",
             "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
           ]
         },
         {
           "path": "pack/rocm/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
-          "reason": "Component version unchanged: the baseline patch is aligned to vllm-omni v0.34.0rc1 (commit 709dc427) and applies cleanly to its patch.py loop.",
+          "reason": "Component version unchanged: the patch is aligned to vllm-omni commit 709dc427 (the v0.34.0rc1 tag commit) and applies cleanly to its patch.py loop; the omni pin does not move while the engine line is blocked.",
           "versions": ["0.34.0rc1"],
           "platforms": ["linux/amd64"],
           "sources": [
@@ -125,57 +155,59 @@
         }
       ],
       "sources": [
-        "https://github.com/vllm-project/vllm/releases/tag/v0.34.0"
+        "https://github.com/vllm-project/vllm/releases/tag/v0.35.0",
+        "https://github.com/vllm-project/vllm/blob/v0.35.0/docker/Dockerfile.rocm",
+        "https://github.com/ray-project/ray/blob/ray-2.54.0/python/setup.py",
+        "https://github.com/ray-project/ray/blob/ray-2.61.0/python/setup.py",
+        "https://github.com/ray-project/ray/pull/61029",
+        "https://github.com/vllm-project/vllm-omni/pull/11874"
       ]
     },
     "rocm/sglang": {
-      "status": "ready",
+      "status": "unchanged",
       "engine_version": "1.0.0",
       "plugin_version": null,
-      "reason": "SGLang 0.5.23 -> 1.0.0 is the lowest release line strictly above the recorded base (0.5.23) and 1.0.0 is the highest version on that line. SGLang 1.0.0 publishes only a rocm10-mi30x image (lmsysorg/sglang:v1.0.0-rocm10-mi30x): ROCm 10.0.0 AMD stable wheel SDK (symlinked at /opt/rocm), Python 3.12, torch 2.11.0+rocm10.0.0, Triton 3.8.0+git4cff872c.rocm10.0.0, venv at /opt/venv - so ROCM_VERSION moves to 10.0.0, SGLANG_TORCH_VERSION to 2.11.0 and PYTHON_VERSION to 3.12. The LMCache build now puts $ROCM_HOME/llvm/bin on PATH (upstream appends it only to /etc/bash.bashrc) and stays limited to gfx942 because the ROCm 10 wheel SDK ships only the gfx942 device payload. LMCache stays source-built at 0.5.6 and identical to the other recipes.",
+      "reason": "SGLang v1.0.0 is the newest stable upstream release and upstream reports up_to_date at v1.0.0, which is already published for rocm/10.0 (v1.0.0-rocm10-mi30x base, ROCm 10.0.0 AMD stable wheel SDK, torch 2.11.0, Python 3.12). The shared LMCache pin did not move because the rocm/vllm 0.35.0 chase is blocked, so LMCache stays source-built at 0.5.6 identical to all four CUDA/ROCm recipes and the recipe keeps its baseline pins (gfx942-only arch list, TheRock wheel SDK path handling) and patches.",
       "packages": [
         {
           "name": "lmcache",
           "version": "0.5.6",
           "decision": "retain",
-          "reason": "SGLang 1.0's unified radix cache integration imports lmcache.integration.sglang.lmcache_mp_metadata and unified_lmcache_mp_connector, both shipped by the 0.5.6 release; upstream's ROCm wheels target other images (rocm720-mi30x / vllm-openai-rocm), so it stays source-built for the AMD stable-wheel torch 2.11.0+rocm10.0.0 base and identical to the other three recipes because the MP wire protocol has no version handshake.",
+          "reason": "SGLang 1.0.0 is unchanged and the shared pin did not move, so 0.5.6 stays source-built against the AMD stable-wheel torch 2.11.0+rocm10.0.0 base and identical to cuda/vllm, cuda/sglang and rocm/vllm because the MP wire protocol has no version handshake.",
           "sources": [
             "https://github.com/sgl-project/sglang/blob/v1.0.0/python/sglang/srt/mem_cache/storage/lmcache/lmcache_unified_radix_cache.py",
-            "https://github.com/LMCache/LMCache/blob/v0.5.6/lmcache/integration/sglang/unified_lmcache_mp_connector.py"
+            "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
           ]
         }
       ],
       "patches": [],
       "sources": [
         "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/docker/rocm.Dockerfile",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/python/pyproject_other.toml"
+        "https://github.com/sgl-project/sglang/blob/v1.0.0/docker/rocm.Dockerfile"
       ]
     },
     "cann/vllm": {
-      "status": "ready",
+      "status": "unchanged",
       "engine_version": "0.34.0",
       "plugin_version": "0.34.0rc1",
-      "reason": "The recorded base is vllm-ascend v0.32.0rc1 (vLLM 0.32.0, CANN 9.2.1); v0.34.0rc1 is the next release line above it, pairs with stable vLLM v0.34.0, and is whitelisted for prereleases in pack/prereleases.yaml (no stable v0.34.0 tag shares its commit, so the rc-sharing rule does not apply). The v0.34.0rc1 release pins CANN 9.3.0_20261128161700, torch/torch-npu 2.10.0/2.10.0.post7 (VLLM_TORCH_VERSION 2.10.0 unchanged), Python 3.12 and mooncake-transfer-engine-npu 0.3.14.post1, and its image workflow builds linux/amd64 + linux/arm64 multi-arch manifests for the a2/910b, a3, 310p and a5 (950) suffixes mirrored to quay.io/ascend/vllm-ascend, so platform coverage is unchanged. VLLM_HIXL_COMMIT moves to the v9.3.0-beta.1 tag (ca1e90d9...) to stay on the image's CANN 9.3.0 minor line - the protected channel-id patch still applies there (verified with git apply --check and patch --batch --fuzz=0). vllm-omni moves to its v0.34.0rc1 tag (commit 709dc427, rebased onto vLLM 0.34.0). LMCache stays disabled: the newest LMCache-Ascend release v0.5.9 is anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG and declares support for vLLM 0.23-0.30 on CANN only, so no plugin release supports the 0.34 KV connector yet.",
+      "reason": "The recorded base is vllm-ascend v0.34.0rc1 paired with its documented stable vLLM engine 0.34.0, published for cann/9.3. Upstream's newest releases, v0.30.0.post1 and v0.30.0.post2, are postN patch releases on the 0.30 line, which sits below the recorded base under PEP 440, and no v0.35-line or stable v0.34.0 vllm-ascend release exists, so no release line strictly above the base is eligible. The recipe keeps its baseline pins: CANN 9.3.0 base images, torch 2.10.0, mooncake 0.3.14.post1, hixl v9.3.0-beta.1, vllm-omni 709dc427, vllm-router 0.1.17, and LMCache disabled.",
       "packages": [
         {
           "name": "vllm-ascend",
           "version": "0.34.0rc1",
-          "decision": "update",
-          "reason": "vllm-ascend v0.34.0rc1 is the next release line above the v0.32.0rc1 base, is paired with its documented stable vLLM engine v0.34.0, and is whitelisted for prereleases in pack/prereleases.yaml; its release pins CANN 9.3.0 and torch-npu 2.10.0.post7.",
+          "decision": "retain",
+          "reason": "v0.34.0rc1 remains the highest vllm-ascend release under PEP 440: the newer v0.30.0.post1/v0.30.0.post2 releases are postN patch releases on the lower 0.30 line (below the recorded base, and the incremental chase rule forbids downgrading release lines), and no v0.35-line release exists; whitelisted for prereleases in pack/prereleases.yaml.",
           "sources": [
+            "https://github.com/vllm-project/vllm-ascend/releases",
             "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.34.0rc1",
-            "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/Dockerfile",
-            "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/requirements.txt",
-            "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/.github/workflows/schedule_image_build_and_push.yaml",
-            "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/.github/workflows/_schedule_image_build.yaml"
+            "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.30.0.post2"
           ]
         },
         {
           "name": "lmcache",
           "version": null,
           "decision": "disable",
-          "reason": "No LMCache-Ascend release supports vLLM 0.34 on CANN: the newest plugin release v0.5.9 is anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG and its supported range is vLLM 0.23-0.30 only. Keep the pair empty until a plugin release supports the new KV connector - never mix lines.",
+          "reason": "Still disabled: the newest LMCache-Ascend release v0.5.9 is anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG and declares support for vLLM 0.23-0.30 on CANN only, so no plugin release supports the 0.34 KV connector; keep the pair empty until a plugin release does.",
           "sources": [
             "https://github.com/LMCache/LMCache-Ascend/releases/tag/v0.5.9",
             "https://github.com/LMCache/LMCache-Ascend/blob/v0.5.9/lmcache_ascend/__init__.py"
@@ -184,10 +216,9 @@
         {
           "name": "mooncake",
           "version": "0.3.14.post1",
-          "decision": "update",
-          "reason": "The vllm-ascend v0.34.0rc1 image and requirements pin mooncake-transfer-engine-npu 0.3.14.post1 (stable npu-v0.3.14.post1 release), so the pin tracks the new KV connector line.",
+          "decision": "retain",
+          "reason": "Component versions unchanged: the vllm-ascend v0.34.0rc1 image and requirements pin mooncake-transfer-engine-npu 0.3.14.post1, and the pin stays with the unchanged engine line.",
           "sources": [
-            "https://github.com/kvcache-ai/Mooncake/releases/tag/npu-v0.3.14.post1",
             "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/requirements.txt"
           ]
         },
@@ -195,29 +226,28 @@
           "name": "vllm-omni",
           "version": "709dc427ef59b9a1a1e0b092efd0236d3f70f723",
           "decision": "source",
-          "reason": "vllm-omni v0.34.0rc1 (tag commit 709dc427ef59b9a1a1e0b092efd0236d3f70f723) is the aligned release rebased onto vLLM 0.34.0, the choice the upgrade guide prefers over a main-branch commit; whitelisted in pack/prereleases.yaml.",
+          "reason": "Component version unchanged: the cann recipe keeps vllm-omni at the v0.34.0rc1 tag commit (709dc427), the aligned release for vLLM 0.34.0; no 0.35-aligned release or main-branch commit exists for a future bump yet (rebase PR #11874 still open).",
           "sources": [
             "https://github.com/vllm-project/vllm-omni/tree/v0.34.0rc1",
-            "https://github.com/vllm-project/vllm-omni/blob/709dc427ef59b9a1a1e0b092efd0236d3f70f723/vllm_omni/patch.py"
+            "https://github.com/vllm-project/vllm-omni/pull/11874"
           ]
         }
       ],
       "patches": [
         {
           "path": "pack/cann/patches/vllm/001_wrong_dp_ray.patch",
-          "disposition": "adapt",
-          "reason": "vLLM 0.34.0 rewrote get_open_port()'s docstring onto one line, so the 0.32-era context no longer matched. The patch is replaced with the v0.34.0-aligned version already shipped and measured by the cuda/rocm 0.34.0 recipes (byte-identical to both copies; git apply --check clean against vllm/utils/network_utils.py at v0.34.0, applied via the recipe's patch -p1).",
+          "disposition": "retain",
+          "reason": "Component version unchanged: the patch was re-aligned to vLLM v0.34.0 when the published cann 9.3 images were prepared and applies cleanly to vllm/utils/network_utils.py at v0.34.0; retained without re-fetching per the unchanged-subscription policy.",
           "versions": ["0.34.0"],
           "platforms": ["linux/amd64", "linux/arm64"],
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py",
-            "https://github.com/vllm-project/vllm/commits/v0.34.0/vllm/utils/network_utils.py"
+            "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
           ]
         },
         {
           "path": "pack/cann/patches/vllm_ascend/001_remote_host_port.patch",
           "disposition": "retain",
-          "reason": "_get_remote_host_info_by_port in vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake_connector.py kept the same context at v0.34.0rc1 (remote_multi_nodes_meta_mapping None check followed by the kv_port/rank lookup), so the early-return fix applies unchanged - verified with git apply --check and patch --batch --fuzz=0 -p1 (the recipe's mechanism).",
+          "reason": "Component version unchanged: the early-return fix applies to the unchanged vllm_ascend v0.34.0rc1 sources; retained without re-fetching per the unchanged-subscription policy.",
           "versions": ["0.34.0rc1"],
           "platforms": ["linux/amd64", "linux/arm64"],
           "sources": [
@@ -226,45 +256,31 @@
         },
         {
           "path": "pack/cann/patches/vllm_omni/001_wrong_patch.patch",
-          "disposition": "adapt",
-          "reason": "The 0.32-era patch file carried a stale prose preamble and a hunk positioned against the old patch.py layout. It is replaced with the v0.34.0rc1-aligned version already shipped and measured by the cuda/rocm 0.34.0 recipes (byte-identical to both copies; git apply --check clean against vllm_omni/patch.py at 709dc427, applied via the recipe's patch -p1).",
+          "disposition": "retain",
+          "reason": "Component version unchanged: the patch is aligned to vllm-omni commit 709dc427 and applies cleanly to its patch.py loop; retained without re-fetching per the unchanged-subscription policy.",
           "versions": ["0.34.0rc1"],
           "platforms": ["linux/amd64", "linux/arm64"],
           "sources": [
             "https://github.com/vllm-project/vllm-omni/blob/709dc427ef59b9a1a1e0b092efd0236d3f70f723/vllm_omni/patch.py"
           ]
-        },
-        {
-          "path": "pack/cann/patches/vllm_omni/002_remove_humming_stub.patch",
-          "disposition": "remove",
-          "reason": "vllm-omni v0.34.0rc1 removed the module-level _register_humming_stubs() call from vllm_omni/quantization/factory.py (the stubs are now registered lazily), so the patch no longer applies - git apply --check and patch --dry-run both fail against the 709dc427 source. The file is deleted to avoid a failing patch step in the recipe's wildcard loop.",
-          "versions": ["0.34.0rc1"],
-          "platforms": ["linux/amd64", "linux/arm64"],
-          "sources": [
-            "https://github.com/vllm-project/vllm-omni/blob/709dc427ef59b9a1a1e0b092efd0236d3f70f723/vllm_omni/quantization/factory.py"
-          ]
         }
       ],
       "sources": [
+        "https://github.com/vllm-project/vllm-ascend/releases",
         "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.34.0rc1",
-        "https://github.com/vllm-project/vllm/releases/tag/v0.34.0",
-        "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/Dockerfile",
-        "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/.github/workflows/_schedule_image_build.yaml",
-        "https://github.com/hicann/hixl/tree/v9.3.0-beta.1"
+        "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.30.0.post2"
       ]
     },
     "cann/sglang": {
-      "status": "ready",
+      "status": "unchanged",
       "engine_version": "1.0.0",
       "plugin_version": null,
-      "reason": "SGLang 0.5.23 -> 1.0.0 is the lowest release line strictly above the recorded base (0.5.23) and 1.0.0 is the highest version on that line. The v1.0.0 release publishes the Ascend NPU images with the same scheme the pack already consumes from the quay.io/ascend/sglang registry (the documented stable-release channel): quay.io/ascend/sglang:v1.0.0-cann9.1.0-a3 and v1.0.0-cann9.1.0-950, built by .github/workflows/release-docker-npu.yml at the tag from docker/npu.Dockerfile with CANN 9.1.0, Python 3.12, torch 2.10.0 and torch-npu 2.10.0.post6 (so CANN_VERSION, CANN_ARCHS and SGLANG_TORCH_VERSION stay unchanged), merged into linux/amd64 + linux/arm64 multi-arch manifests. No LMCache integration is verified for SGLang on Ascend, so none is added.",
+      "reason": "SGLang v1.0.0 is the newest stable upstream release and upstream reports up_to_date at v1.0.0, which is already published for cann/9.1 (quay.io/ascend/sglang v1.0.0-cann9.1.0-{a3,950} images, CANN 9.1.0, torch 2.10.0, Python 3.12). No LMCache integration is verified for SGLang on Ascend, so none is added and the recipe keeps its baseline pins.",
       "packages": [],
       "patches": [],
       "sources": [
         "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/.github/workflows/release-docker-npu.yml",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/docker/npu.Dockerfile",
-        "https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/hardware-platforms/ascend-npus/getting-started/quick_start.mdx"
+        "https://github.com/sgl-project/sglang/blob/v1.0.0/.github/workflows/release-docker-npu.yml"
       ]
     }
   }
