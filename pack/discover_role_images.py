@@ -1244,21 +1244,6 @@ def _parse_registries(value: str) -> tuple[str, ...]:
     )
 
 
-def _target_registries(
-    source: str,
-    registries: tuple[str, ...] = DEFAULT_MIRROR_REGISTRIES,
-) -> tuple[str, ...]:
-    """
-    Return mirror registries required for a source.
-
-    MindIE-Motor's upstream already lives on SWR, so it only mirrors to Docker Hub
-    and Quay.io.
-    """
-    if source == "mindie-motor":
-        return tuple(reg for reg in registries if reg != SWR_REGISTRY)
-    return registries
-
-
 def _registry_digest_match(
     crane: Crane,
     reference: str,
@@ -1434,7 +1419,6 @@ def missing_candidate_mirrors(
         source=source,
         include_motor=include_motor,
     ):
-        service = record["service"]
         docker_image = candidate["docker_image"]
         expected_platforms = {
             plat: candidate["platforms"][plat]
@@ -1444,7 +1428,7 @@ def missing_candidate_mirrors(
         if len(expected_platforms) != len(record["platforms"]):
             continue
         expected_index = candidate.get("image_index_digest")
-        for registry in _target_registries(service, registries):
+        for registry in registries:
             reference = f"{registry}/{docker_image}"
             if not _registry_matches_digests(
                 crane,
@@ -1509,7 +1493,7 @@ def promote_candidates(
 
         all_mirrored = True
         all_exact_index = bool(expected_index)
-        for registry in _target_registries(service, registries):
+        for registry in registries:
             reference = f"{registry}/{docker_image}"
             matched, exact_index, conflict = _registry_digest_match(
                 crane,
@@ -1629,8 +1613,8 @@ def verify_mirrored_catalog(
         entry["platforms"][platform] = manifest_digest
 
     failures: list[str] = []
-    for (service, docker_image), info in sorted(grouped.items()):
-        for registry in _target_registries(service, registries):
+    for (_, docker_image), info in sorted(grouped.items()):
+        for registry in registries:
             reference = f"{registry}/{docker_image}"
             if not _registry_matches_digests(
                 crane,

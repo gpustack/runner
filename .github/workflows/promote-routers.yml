@@ -82,7 +82,7 @@ jobs:
             echo "Missing router mirrors (Docker Hub / Quay / SWR): $router_images"
           fi
           if [[ -n "$motor_images" ]]; then
-            echo "Missing MindIE-Motor mirrors (Docker Hub / Quay): $motor_images"
+            echo "Missing MindIE-Motor mirrors (Docker Hub / Quay / SWR): $motor_images"
           fi
 
       - name: Generate mirror dispatch token
@@ -135,7 +135,7 @@ jobs:
                 mirrored: true,
                 to_dockerhub: true,
                 to_quay: true,
-                to_swr: false,
+                to_swr: true,
                 correlation_id: $correlation_id
               }
             }' | gh api repos/gpustack/.github/dispatches --input -

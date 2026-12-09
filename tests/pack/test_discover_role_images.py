@@ -1420,7 +1420,7 @@ def test_stage1_prepare_motor_skips_repushed_published_tag_and_prepares_new_tags
     assert records == {"3.3.0b1": "published", "3.3.0": "prepared"}
 
 
-def test_stage2_promote_verifies_digests_skips_swr_for_motor_and_pins_missing_refs(
+def test_stage2_promote_verifies_digests_across_all_mirrors_including_swr_for_motor(
     tmp_path,
 ):
     module = runpy.run_path(str(DISCOVERY))
@@ -1526,9 +1526,9 @@ def test_stage2_promote_verifies_digests_skips_swr_for_motor_and_pins_missing_re
     assert blocked["mirror_conflicts"] == [f"quay.io/{MIRROR_VLLM}:v0.1.18"]
     assert json.loads(catalog_path.read_text(encoding="utf-8")) == []
 
-    # Matching digests on all 3 registries for vllm-router, and ONLY docker.io + quay.io
-    # for mindie-motor (SWR deliberately absent/failing for Motor!).
-    mirrored_registry = _registry(
+    # Matching digests on all 3 registries for vllm-router, while mindie-motor is
+    # still missing its gpustack/mirrored-mindie-motor mirror on SWR.
+    motor_missing_swr_registry = _registry(
         tags={},
         objects=[
             (f"docker.io/{MIRROR_VLLM}", "v0.1.18", INDEX_DIGEST, _index()),
@@ -1541,7 +1541,7 @@ def test_stage2_promote_verifies_digests_skips_swr_for_motor_and_pins_missing_re
     )
     # Default promote (without include_motor) promotes vllm-router and leaves motor prepared.
     res_router = promote(
-        mirrored_registry,
+        motor_missing_swr_registry,
         catalog_path=catalog_path,
         candidates_path=candidates_path,
         support_records_path=support_path,
@@ -1564,7 +1564,41 @@ def test_stage2_promote_verifies_digests_skips_swr_for_motor_and_pins_missing_re
     }
     assert updated_records == {"vllm-router": "published", "mindie-motor": "prepared"}
 
-    # Explicit Motor promotion succeeds checking only Docker Hub + Quay.io (skips SWR).
+    # Missing SWR mirror for gpustack/mirrored-mindie-motor blocks Motor promotion
+    # and reports the pinned upstream reference for sync-third-party-images.
+    assert missing_mirrors(
+        motor_missing_swr_registry,
+        candidates,
+        parse_records(support_path.read_text(encoding="utf-8")),
+        source="mindie-motor",
+    ) == [f"{MOTOR}:{motor_tag}@{motor_index}"]
+    motor_blocked = promote(
+        motor_missing_swr_registry,
+        catalog_path=catalog_path,
+        candidates_path=candidates_path,
+        support_records_path=support_path,
+        supported_doc_path=supported_doc_path,
+        source="mindie-motor",
+    )
+    assert motor_blocked == {
+        "promoted": [],
+        "pending_mirrors": [f"{MOTOR}:{motor_tag}@{motor_index}"],
+        "mirror_conflicts": [],
+        "incomplete_platforms": [],
+    }
+
+    # Explicit Motor promotion succeeds once Docker Hub, Quay.io, and SWR all match.
+    mirrored_registry = _registry(
+        tags={},
+        objects=[
+            (f"docker.io/{MIRROR_VLLM}", "v0.1.18", INDEX_DIGEST, _index()),
+            (f"quay.io/{MIRROR_VLLM}", "v0.1.18", INDEX_DIGEST, _index()),
+            (f"{swr}/{MIRROR_VLLM}", "v0.1.18", INDEX_DIGEST, _index()),
+            (f"docker.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+            (f"quay.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+            (f"{swr}/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+        ],
+    )
     res_motor = promote(
         mirrored_registry,
         catalog_path=catalog_path,
@@ -1628,10 +1662,25 @@ def test_verify_mirrored_catalog_checks_digests_and_omits_repacked_index_on_prom
             (f"{swr}/{MIRROR_VLLM}", "v0.1.17", INDEX_DIGEST, vllm_index),
             (f"docker.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
             (f"quay.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+            (f"{swr}/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+        ],
+    )
+    assert verify_catalog(ok_crane, catalog) == []
+
+    missing_motor_swr = _registry(
+        tags={},
+        objects=[
+            (f"docker.io/{MIRROR_VLLM}", "v0.1.17", INDEX_DIGEST, vllm_index),
+            (f"quay.io/{MIRROR_VLLM}", "v0.1.17", repacked_index, vllm_index),
+            (f"{swr}/{MIRROR_VLLM}", "v0.1.17", INDEX_DIGEST, vllm_index),
+            (f"docker.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+            (f"quay.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
         ],
         failures={("digest", f"{swr}/{MIRROR_MOTOR}:{motor_tag}")},
     )
-    assert verify_catalog(ok_crane, catalog) == []
+    assert verify_catalog(missing_motor_swr, catalog) == [
+        f"{swr}/{MIRROR_MOTOR}:{motor_tag}",
+    ]
 
     # Promoting a candidate when a mirror repacked the manifest list succeeds,
     # omits image_index_digest from router.py.json, and keeps per-platform
@@ -1713,6 +1762,7 @@ def test_verify_mirrored_catalog_checks_digests_and_omits_repacked_index_on_prom
             (f"{swr}/{MIRROR_VLLM}", "v0.1.17", INDEX_DIGEST, vllm_index),
             (f"docker.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
             (f"quay.io/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
+            (f"{swr}/{MIRROR_MOTOR}", motor_tag, motor_index, _index()),
         ],
     )
     assert verify_catalog(bad_crane, catalog) == [f"quay.io/{MIRROR_VLLM}:v0.1.17"]

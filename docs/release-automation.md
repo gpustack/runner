@@ -143,7 +143,7 @@ Standalone CPU router and MindIE-Motor images are cataloged separately from infe
    - `mindie-motor` records discovered SWR tags and parsed `motor` engine/chip metadata.
    - Opens a **Prepare PR** updating `pack/router-candidates.json`, adding `prepared` rows to [Router support records](router-support-records.md), and regenerating [Supported routers](supported-routers.md). Stage 1 never modifies `gpustack_runner/router.py.json`.
 2. **Stage 2 — Mirror & Promote (`.github/workflows/promote-routers.yml`)**: acts as the pre-publish mirror gate. Runs when a Prepare PR merges to `main`, on a daily schedule, or via manual `workflow_dispatch` (used by maintainers after hardware validation of MindIE-Motor and populating `role_image.programs`).
-   - Scans `prepared` rows and checks target mirror registries (Docker Hub, Quay.io, and SWR; MindIE-Motor already originates on SWR and mirrors to Docker Hub and Quay.io) by verifying actual mirrored digests against `pack/router-candidates.json`.
+   - Scans `prepared` rows and checks target mirror registries (Docker Hub, Quay.io, and SWR) by verifying actual mirrored digests against `pack/router-candidates.json`.
    - For any missing or mismatched mirror, dispatches `gpustack/.github` (`sync-third-party-images`) with digest-pinned `upstream:tag@digest` references and a `correlation_id`.
    - A sync dispatched by a run cannot finish within that run, so its candidates promote on the next scheduled or manual run. Each pending reference is reported as a notice when this run dispatched it, or as a warning otherwise.
    - A mirror tag that exists with a different digest fails the run: mirror sync never overwrites it, so retries cannot converge.
@@ -155,7 +155,7 @@ Standalone CPU router and MindIE-Motor images are cataloged separately from infe
 | --- | --- |
 | vLLM Router | Discover the canonical `v<version>` tag, verify the native executable and required CLI at each Linux platform digest, mirror to Docker Hub, Quay.io, and SWR, and promote to `gpustack_runner/router.py.json`. |
 | SGLang Router | Discover the canonical `v<version>` tag, verify the native executable and required CLI at each Linux platform digest, mirror to Docker Hub, Quay.io, and SWR, and promote to `gpustack_runner/router.py.json`. Historical Model Gateway records describe a separate program. |
-| MindIE-Motor | Discover upstream SWR tags into `pack/router-candidates.json` as `prepared`. Maintainers verify Coordinator and KV Conductor compatibility, populate `role_image.programs`, and trigger `Promote Routers` to mirror to Docker Hub and Quay.io and publish to `gpustack_runner/router.py.json`. |
+| MindIE-Motor | Discover upstream SWR tags into `pack/router-candidates.json` as `prepared`. Maintainers verify Coordinator and KV Conductor compatibility, populate `role_image.programs`, and trigger `Promote Routers` to mirror to Docker Hub, Quay.io, and SWR and publish to `gpustack_runner/router.py.json`. |
 
 From a clean-slate catalog, Router verification checks all stable releases at or above each source's `MIN_VERSIONS` floor (newest to oldest) so initial discovery captures every supported release. Once a Router has at least one cataloged or prepared release for a platform, verification checks all unrecorded stable releases newer than the oldest known version (or at or above an explicit `--min-version` override) so intermediate releases and backport patches are not skipped. Registry or verification failures for individual tags are logged and leave other candidates eligible for verification.
 
