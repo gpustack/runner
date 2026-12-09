@@ -1,4 +1,383 @@
 {
   "schema_version": 1,
-  "candidates": []
+  "candidates": [
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:62362772db4de5668de8cf47767afaf30914c38a4d6ac670f6ce6045527e25f5",
+        "linux/arm64": "sha256:927f32451fe65dfd366338f2e7a14cc210160f828db2d4f12ef50f4581c7ebab"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:ecd53c058e74087fcef3ed3e5b4390532089186ef1a8707bfb3ac14bd76a6820"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:fe6438a752a9fec1cf28ec5227ab457f5259600e543828e04452d8253ef9d840",
+        "linux/arm64": "sha256:bedc314a34875e192b4660fd15209d35bad38f9ece09cd3ccccb5a88584d2522"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:66f1524b06d2da2f3d1c0bba12a007f981191298da1de9d0df7820db60a9a123"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:f08423989d2c3e2b968e437e05678be23ed5997b9ff883a163c39e609da0a855",
+        "linux/arm64": "sha256:07b05ce48022027690927afd38ec54766975a331f22aefc8ff21dfb86af0cf43"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:4917e53382dfad322e9388670767887e88b03c5d1b8e33f561e5598f279fbda6"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:b773e3b51110fbd30aa096767eebf20cfe97bf26a4f3d8b09a18b0c26053af5d",
+        "linux/arm64": "sha256:274f79a32d0a38f3950d1328ac5ff99a3d64955be767a94f58a4fd23e3649dff"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:3f7ae844702cb0924c341d412fb2012116c230775dbc284d0bffd2eac8b78ce0"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:88392ee7d2fa143ca5d9aa980929a55a5fc4d0584c15e4ed5812ca5d5cba05f6",
+        "linux/arm64": "sha256:4f505eeab45cc6027ee9b4747041e8964ea9fa19c0ccc97e87e854634b916ba2"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:65f6cbb4ba329c9e3a6bac2888799e7ed955fdbc7d7bcf19e13bafae342f7e9c"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0",
+      "variant": "vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:827c13800cce59fc62cc4993393ff4347ec22991e5cf5eed2c0ccdf54954cea4",
+        "linux/arm64": "sha256:c304c20f3bc7ca796097bdcffbd65c236d49247fe45417a79ce339171d4f4f51"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:5d23621ad24d24cf6c632e10cb1c3ddedb88330855f695d1112eb7334e60869b"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a2-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a2-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a2-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:6a0aa58749c3dd355bb36460712aebbed475946acfe40e335750ab1e89ffeff1",
+        "linux/arm64": "sha256:13044d824f599877aa69695d05ac8dc37b2fad29bde4722d9480f5079d17ffad"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:ef0dd97d7ecedbad0c8ddf9f79551e11aefad1b8e7b5a36a41ae0ac8ae10a313"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a2-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a2-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a2-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:b266d491fc3ce8aa62270d9441dcd5d2190520398419f293c37a8dcbb2ecf553",
+        "linux/arm64": "sha256:0bc7b60ce591ba88cf4fbbb4046468aa971c679ab868c1126826c340ae17a3d9"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:000da3fed9faab37e7a63f6265681d9159b3a2b9d05d8606184e189d8cc54232"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a3-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a3-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a3-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:552ff6d69333f3b72c0c545b3850f8c99caf62e9106e92e8638bfa6cb7b4ed0b",
+        "linux/arm64": "sha256:14f0243866cf7d9591dee97605dd397e5f489e8aaa296cba5e3e28274d4694ca"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:d604fa79a1fd7aa27ee01b7022da3014d2b9aedbace4394c71d27913b63bc8e9"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a3-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a3-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a3-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:a4c50214486df6aa382e4bc9aba6e1147392eff45739c7259f2b5967dbd84ed2",
+        "linux/arm64": "sha256:02909e36e0ed7cf66c819070e92744dc92aecc977106d4127cfc77c2e674cdad"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:ba9f4d8c7c1a6589863a171ec84286bfe7ac1815438e5013456c076a22bdd2d4"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a5-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a5-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a5-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:03740180aa29cf21ef8e86fdb52cf366615fd2375832c0f0a4c1568070957b80",
+        "linux/arm64": "sha256:ffbb0f4db1aa0f9b56fa3f3663d7ddd211fe8ac57567836733d6d3d1ef7f7ffa"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:4c4337bbabec4b22cb2491d010ae2dd43d5da014f80a482d29345abdaee5ee8c"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b2",
+      "variant": "vllm_ascend0.34.0rc1-a5-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a5-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b2-vllm_ascend0.34.0rc1-a5-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:db8e2521139f8c47deb65eae5ba7e1a81850d3aba2ca21e01d066a9c45439654",
+        "linux/arm64": "sha256:7185b3da18e963ed8c07642b9c9734a9b7f90494939cffac8b8ce9ee04ba2a85"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.34.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:db1ff868c20eca391f20702e550f7648124b018e6be681bef2d7a5a9b12227f9"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a2-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:62362772db4de5668de8cf47767afaf30914c38a4d6ac670f6ce6045527e25f5",
+        "linux/arm64": "sha256:927f32451fe65dfd366338f2e7a14cc210160f828db2d4f12ef50f4581c7ebab"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:ecd53c058e74087fcef3ed3e5b4390532089186ef1a8707bfb3ac14bd76a6820"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:f47c00276cbe01a9e50d987ba83a66be787d7124d9ac2c8580679149db8fba58",
+        "linux/arm64": "sha256:31c3153799f2324d58c2260f3e851a3bca95b0d360be518556d72c659d015f66"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a2",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:943edb125ff606fb7247d5ba9465740d5d5c1325aae4f6a15f66afdec1074bba"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a3-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:f08423989d2c3e2b968e437e05678be23ed5997b9ff883a163c39e609da0a855",
+        "linux/arm64": "sha256:07b05ce48022027690927afd38ec54766975a331f22aefc8ff21dfb86af0cf43"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:4917e53382dfad322e9388670767887e88b03c5d1b8e33f561e5598f279fbda6"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:b773e3b51110fbd30aa096767eebf20cfe97bf26a4f3d8b09a18b0c26053af5d",
+        "linux/arm64": "sha256:274f79a32d0a38f3950d1328ac5ff99a3d64955be767a94f58a4fd23e3649dff"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a3",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:3f7ae844702cb0924c341d412fb2012116c230775dbc284d0bffd2eac8b78ce0"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a5-openeuler24.03-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:88392ee7d2fa143ca5d9aa980929a55a5fc4d0584c15e4ed5812ca5d5cba05f6",
+        "linux/arm64": "sha256:4f505eeab45cc6027ee9b4747041e8964ea9fa19c0ccc97e87e854634b916ba2"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "openeuler24.03",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:65f6cbb4ba329c9e3a6bac2888799e7ed955fdbc7d7bcf19e13bafae342f7e9c"
+    },
+    {
+      "service": "mindie-motor",
+      "service_version": "3.3.0b1",
+      "variant": "vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "upstream_image": "swr.cn-south-1.myhuaweicloud.com/ascendhub/mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "docker_image": "gpustack/mirrored-mindie-motor:3.3.0b1-vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12",
+      "platforms": {
+        "linux/amd64": "sha256:f85f02b080f8f453fe21107fa06472dbab91a1fcb61b229fe1c5df795e44eb3a",
+        "linux/arm64": "sha256:c304c20f3bc7ca796097bdcffbd65c236d49247fe45417a79ce339171d4f4f51"
+      },
+      "role_image": {
+        "motor": {
+          "chip": "a5",
+          "engine": "vllm-ascend",
+          "engine_version": "0.32.0rc1",
+          "os": "ubuntu22.04",
+          "python": "3.12"
+        }
+      },
+      "image_index_digest": "sha256:b3c9e4a759810d04dd5216d5ed16775374347d4f6599f3db2bf9ce98adea79f8"
+    }
+  ]
 }
