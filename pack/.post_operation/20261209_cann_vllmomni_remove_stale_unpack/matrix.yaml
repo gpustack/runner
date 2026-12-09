@@ -1,0 +1,54 @@
+rules:
+
+  # Released Ascend CANN vLLM 0.30.0 images that carry vllm-omni, one rule
+  # per hardware variant. The 950 variants have no vllm-omni (packaging
+  # skips it), carry no stale unpack line, and have no rule here.
+  #
+  # CANN_VERSION carries the major.minor the released tag uses; the recipes'
+  # patch components (9.1.0, 9.2.1) are not part of the image tags.
+
+  # Ascend CANN 9.1.0, vLLM 0.30.0 via vllm-ascend 0.30.0rc1.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=910b"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=a3"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=310p"
+      - "VLLM_VERSION=0.30.0"
+
+  # Ascend CANN 9.2.1, vLLM 0.30.0 via vllm-ascend 0.30.0.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=910b"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=a3"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=310p"
+      - "VLLM_VERSION=0.30.0"
