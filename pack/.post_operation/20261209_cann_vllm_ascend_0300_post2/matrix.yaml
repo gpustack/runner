@@ -1,0 +1,63 @@
+rules:
+
+  # Released Ascend CANN vLLM 0.30.0 images rebuilt in place with vLLM
+  # Ascend v0.30.0.post2 (the first usable post release on the 0.30.0
+  # line; v0.30.0.post1 is withdrawn upstream). The post release keeps
+  # vLLM, CANN, torch_npu, and Triton Ascend unchanged, so the image tags
+  # and the catalog's CANN rows do not move. The 950 variants have no
+  # vllm-omni and no rule here.
+  #
+  # CANN_VERSION carries the major.minor the released tag uses; the recipes'
+  # patch components (9.1.0, 9.2.1) are not part of the image tags.
+
+  # Ascend CANN 9.1.0, vLLM 0.30.0 via vllm-ascend 0.30.0rc1.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=910b"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=a3"
+      - "VLLM_VERSION=0.30.0"
+  # The released cann9.1-310p-vllm0.30.0 tag carries only a linux/arm64
+  # child; its manifest has no linux/amd64 entry, so an amd64 rule cannot
+  # resolve the base image. The catalog's amd64 row predates this
+  # operation and stays untouched.
+  - backend: "cann"
+    services:
+      - "vllm"
+    platforms:
+      - "linux/arm64"
+    args:
+      - "CANN_VERSION=9.1"
+      - "CANN_ARCHS=310p"
+      - "VLLM_VERSION=0.30.0"
+
+  # Ascend CANN 9.2.1, vLLM 0.30.0 via vllm-ascend 0.30.0.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=910b"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=a3"
+      - "VLLM_VERSION=0.30.0"
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2"
+      - "CANN_ARCHS=310p"
+      - "VLLM_VERSION=0.30.0"

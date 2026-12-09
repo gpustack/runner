@@ -1,0 +1,93 @@
+ARG CANN_VERSION=9.2
+ARG CANN_ARCHS=910b
+ARG VLLM_VERSION=0.30.0
+ARG VLLM_ASCEND_VERSION=0.30.0.post2
+ARG KVPOOL_HYBRID_VERSION=1.3.1
+
+FROM gpustack/runner:cann${CANN_VERSION}-${CANN_ARCHS}-vllm${VLLM_VERSION} AS vllm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG VLLM_ASCEND_VERSION
+ARG KVPOOL_HYBRID_VERSION
+
+## Upgrade vLLM Ascend to v0.30.0.post2 in the released CANN vLLM 0.30.0
+## images
+##
+## v0.30.0.post2 is the first usable post release on the 0.30.0 line
+## (v0.30.0.post1 is withdrawn upstream with a known issue). It keeps vLLM
+## at 0.30.0 and CANN, torch, torch_npu, and Triton Ascend unchanged; its
+## dependency delta against the v0.30.0 wheel is exactly memcache-hybrid
+## 1.3.0 -> 1.3.1, memfabric-hybrid 1.3.0 -> 1.3.1, and a newly declared
+## ml_dtypes (>=0.5.4,<0.7). This operation installs exactly that delta
+## plus the wheel with --no-deps, so no other pin moves.
+##
+## The CANN 9.1 images were released from the vllm-ascend 0.30.0rc1 line,
+## whose pins differ from 0.30.0 in torch_npu 2.10.0.post4 (vs post7) and
+## KV Pool hybrids at 1.2.0 (vs 1.3.0); the pre-state guards accept both
+## released states. The post2 wheel declares torch_npu 2.10.0.post7, so the
+## 9.1 upgrade runs with an undeclared torch_npu patch mismatch; the guards
+## fail loudly on any state outside the recorded ones, and the review block
+## prints the resulting stack for the catalog merge.
+RUN <<EOF
+    # vLLM Ascend 0.30.0.post2 upgrade
+
+    pip_version() {
+        python -m pip show "${1}" 2>/dev/null | grep '^Version:' | cut -d' ' -f2
+    }
+
+    assert_version() {
+        local actual
+        actual="$(pip_version "${1}")"
+        if [[ -z "${actual}" || "${actual}" != "${2}" ]]; then
+            echo "${1}: expected ${2}, found ${actual:-not installed}" >&2
+            exit 1
+        fi
+    }
+
+    assert_version_any() {
+        local name="${1}" expected="${2}" actual
+        actual="$(pip_version "${name}")"
+        if [[ -z "${actual}" || ! " ${expected} " == *" ${actual} "* ]]; then
+            echo "${name}: expected one of [${expected}], found ${actual:-not installed}" >&2
+            exit 1
+        fi
+    }
+
+    # Pre-state: the released images carry vLLM 0.30.0, a 0.30.0-line
+    # vllm-ascend (0.30.0rc1 on CANN 9.1, 0.30.0 on CANN 9.2), and the
+    # companion stack both wheels pin.
+    assert_version vllm 0.30.0
+    assert_version_any vllm-ascend "0.30.0rc1 0.30.0"
+    assert_version torch 2.10.0
+    assert_version_any torch-npu "2.10.0.post4 2.10.0.post7"
+    assert_version triton-ascend 3.6.0.post2
+    assert_version_any memcache-hybrid "1.2.0 1.3.0"
+    assert_version_any memfabric-hybrid "1.2.0 1.3.0"
+
+    # The post release moved only the KV Pool hybrids and declared
+    # ml_dtypes; --no-deps keeps every other pin exactly as released.
+    python -m pip install --no-cache-dir --upgrade --no-deps \
+        "vllm-ascend==${VLLM_ASCEND_VERSION}" \
+        "memcache-hybrid==${KVPOOL_HYBRID_VERSION}" \
+        "memfabric-hybrid==${KVPOOL_HYBRID_VERSION}"
+    python -m pip install --no-cache-dir --no-deps "ml_dtypes>=0.5.4,<0.7"
+
+    # Post-state: the wheel and its moved dependencies are in place, the
+    # engine line is untouched, and the installed code byte-compiles.
+    assert_version vllm 0.30.0
+    assert_version vllm-ascend "${VLLM_ASCEND_VERSION}"
+    assert_version memcache-hybrid "${KVPOOL_HYBRID_VERSION}"
+    assert_version memfabric-hybrid "${KVPOOL_HYBRID_VERSION}"
+    python -c "import ml_dtypes"
+
+    ASCEND_SITE="$(python -m pip show vllm-ascend 2>/dev/null | grep '^Location:' | cut -d' ' -f2)"
+    python -m compileall -q "${ASCEND_SITE}/vllm_ascend"
+
+    # Review
+    python -m pip show vllm vllm-ascend memcache-hybrid memfabric-hybrid ml_dtypes | grep -E '^(Name|Version):'
+EOF
+
+## Entrypoint
+
+WORKDIR /
+ENTRYPOINT [ "tini", "--" ]
