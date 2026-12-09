@@ -15,9 +15,9 @@ Use `-` for an absent variant. Rows with the same `(Service, Version, Variant)` 
 <!-- router-support-records:start -->
 | Service | Version | Variant | Platforms | Status |
 | --- | --- | --- | --- | --- |
-| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | prepared |
-| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | prepared |
-| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | prepared |
-| sgl-router | 0.1.0 | - | linux/amd64, linux/arm64 | prepared |
-| vllm-router | 0.1.17 | - | linux/amd64, linux/arm64 | prepared |
+| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a2-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | published |
+| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a3-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | published |
+| mindie-motor | 3.3.0 | vllm_ascend0.32.0rc1-a5-ubuntu22.04-py3.12 | linux/amd64, linux/arm64 | published |
+| sgl-router | 0.1.0 | - | linux/amd64, linux/arm64 | published |
+| vllm-router | 0.1.17 | - | linux/amd64, linux/arm64 | published |
 <!-- router-support-records:end -->
