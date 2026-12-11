@@ -2510,6 +2510,175 @@ def _validate_support_records(root: Path, subs: dict[str, dict[str, object]]) ->
             raise ValidationError(msg)
 
 
+def _validate_cann_hixl_pairing(root: Path) -> None:
+    """
+    A recipe that replaces the hixl host library must gate the pairing.
+
+    The base image links its libllm_datadist.so against the hixl of its CANN
+    build; a replacement pin older than that build omits symbols the datadist
+    needs (WipeTlsKey on the 9.3.0 line) and the engine crashes at its first
+    Mooncake import. The build stage is the layer that owns both files, so
+    the gate lives in the Dockerfile and this check only pins it in place.
+    """
+    rel = "pack/cann/Dockerfile.vllm"
+    text = _read_regular_text(root, rel)
+    if "VLLM_HIXL_COMMIT" not in text:
+        return
+    _require(
+        "libllm_datadist" in text and "HIXL_DATADIST_MISMATCH" in text,
+        f"{rel} replaces the hixl host library (VLLM_HIXL_COMMIT) but carries no "
+        "symbol-pairing gate (libllm_datadist + HIXL_DATADIST_MISMATCH): a pin "
+        "older than the base image's CANN build would ship a library missing "
+        "symbols the image's datadist needs",
+    )
+
+
+_ROUTER_INSTALL_MARKER = "vllm-router=="
+
+
+def _matrix_vllm_lines(root: Path, rel: str) -> set[tuple[str, str]]:
+    """Collect the (backend, engine version) pairs a matrix builds for vLLM."""
+    raw = _load_strict_yaml(_read_regular_text(root, rel), rel)
+    lines: set[tuple[str, str]] = set()
+    rules = raw.get("rules") if isinstance(raw, dict) else None
+    if not isinstance(rules, list):
+        return lines
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        backend = rule.get("backend")
+        services = rule.get("services")
+        if not isinstance(backend, str) or not isinstance(services, list):
+            continue
+        if "vllm" not in services:
+            continue
+        for arg in rule.get("args") or []:
+            if isinstance(arg, str) and arg.startswith("VLLM_VERSION="):
+                version = arg.split("=", 1)[1]
+                if version:
+                    lines.add((backend, version))
+    return lines
+
+
+def _post_operation_router_lines(root: Path) -> set[tuple[str, str]]:
+    """
+    Collect lines a post operation re-ships with a router installed.
+
+    A post operation counts only when one of its Dockerfiles installs
+    vllm-router; the ones touching unrelated parts of an image leave the
+    published router state alone.
+    """
+    lines: set[tuple[str, str]] = set()
+    po_root = root / "pack" / ".post_operation"
+    if not po_root.is_dir():
+        return lines
+    for rule_dir in sorted(po_root.iterdir()):
+        if not rule_dir.is_dir():
+            continue
+        matrix_path = rule_dir / "matrix.yaml"
+        if not matrix_path.is_file():
+            continue
+        installs_router = any(
+            _ROUTER_INSTALL_MARKER in _read_regular_text(root, rel)
+            for rel in sorted(
+                p.relative_to(root).as_posix()
+                for p in rule_dir.rglob("Dockerfile*")
+                if p.is_file()
+            )
+        )
+        if installs_router:
+            lines |= _matrix_vllm_lines(
+                root,
+                matrix_path.relative_to(root).as_posix(),
+            )
+    return lines
+
+
+def _published_vllm_lines(root: Path) -> set[tuple[str, str]]:
+    """Collect published, non-deprecated (backend, engine version) catalog lines."""
+    catalog_raw = _load_strict_json(
+        _read_regular_text(root, "gpustack_runner/runner.py.json"),
+        "gpustack_runner/runner.py.json",
+    )
+    _require(
+        isinstance(catalog_raw, list),
+        "gpustack_runner/runner.py.json must be a JSON array",
+    )
+    lines: set[tuple[str, str]] = set()
+    for entry in catalog_raw:
+        if not isinstance(entry, dict) or entry.get("deprecated"):
+            continue
+        backend = entry.get("backend")
+        version = entry.get("service_version")
+        if (
+            entry.get("service") == "vllm"
+            and isinstance(backend, str)
+            and isinstance(version, str)
+            and version
+        ):
+            lines.add((backend, version))
+    return lines
+
+
+def _validate_router_reconciliation(root: Path) -> None:
+    """
+    A recipe that newly ships the PD router must reconcile published lines.
+
+    A deploy-required component added to a recipe retroactively breaks
+    published images cut before it: the group renders, the container starts,
+    and the entrypoint is missing. When a candidate introduces the router to
+    a recipe, every published, non-deprecated line of that backend must be
+    rebuilt by pack/matrix.yaml, patched by a post operation that installs
+    the router, or marked deprecated in the catalog, in the same candidate.
+
+    The trigger is relative to the baseline snapshot (LOOPWRIGHT_BASE_DIR);
+    without a baseline (local runs) the reconciliation cannot be judged and
+    the check stays silent.
+    """
+    base_dir = _resolve_base_snapshot_dir()
+    if base_dir is None:
+        return
+
+    newly_ships_router: set[str] = set()
+    for sub_id in SUBSCRIPTIONS:
+        backend, service = sub_id.split("/", 1)
+        if service != "vllm":
+            continue
+        rel = f"pack/{backend}/Dockerfile.{service}"
+        candidate_text = _read_regular_text(root, rel)
+        base_file = base_dir / rel
+        base_text = base_file.read_text(encoding="utf-8") if base_file.is_file() else ""
+        if (
+            _ROUTER_INSTALL_MARKER not in base_text
+            and _ROUTER_INSTALL_MARKER in candidate_text
+        ):
+            newly_ships_router.add(backend)
+    if not newly_ships_router:
+        return
+
+    built = _matrix_vllm_lines(root, "pack/matrix.yaml")
+    patched = _post_operation_router_lines(root)
+    published = _published_vllm_lines(root)
+    for backend in sorted(newly_ships_router):
+        for line_backend, version in sorted(published):
+            if line_backend != backend:
+                continue
+            if (backend, version) in built or (backend, version) in patched:
+                continue
+            msg = (
+                f"pack/{backend}/Dockerfile.vllm newly installs vllm-router, but "
+                f"published non-deprecated line {backend}/vllm {version} is neither "
+                "built by pack/matrix.yaml, patched by a post operation that "
+                "installs the router, nor marked deprecated in "
+                "gpustack_runner/runner.py.json; rebuild or retire it in this "
+                "candidate, or return blocked so a human can cut the post "
+                "operation or the deprecation"
+            )
+            raise ValidationError(
+                msg,
+            )
+
+
 def validate_candidate(candidate_dir: Path) -> None:
     root = candidate_dir.resolve()
     _require(root.is_dir(), f"candidate directory does not exist: {candidate_dir}")
@@ -2537,6 +2706,8 @@ def validate_candidate(candidate_dir: Path) -> None:
     )
     _validate_pack_scripts(root, rules)
     _validate_support_records(root, subs)
+    _validate_cann_hixl_pairing(root)
+    _validate_router_reconciliation(root)
 
 
 def main(argv: list[str] | None = None) -> int:
