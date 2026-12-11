@@ -13,14 +13,14 @@ ARG VLLM_LMCACHE_VERSION=
 ARG VLLM_LMCACHE_ASCEND_VERSION=
 ARG VLLM_MOONCAKE_VERSION=0.3.14.post1
 ARG VLLM_ROUTER_VERSION=0.1.17
-## CANN 9.3.0 HIXL channel ids must survive a PD peer process restart.
-## Keep the host library aligned with the base image's CANN minor version
-## (hixl tag v9.3.0-beta.1).
-ARG VLLM_HIXL_COMMIT=ca1e90d937d7b392c70cc196445b0ab23a94c555
-## CANN 9.3 headers deprecate the ACL names the pinned source still uses
-## (ACL_ERROR_NONE, ACL_DEV_ATTR_SUPER_POD_DEVIDE_ID); the rename patches
-## (002, 003) keep -Werror builds compiling. Drop them once the pin moves
-## past the fixes.
+## CANN 9.3.0 HIXL channel ids must survive a PD peer process restart, so
+## the host library is rebuilt from source. The pin rides the hixl release
+## branch matching the base image's CANN minor (9.3.0), at the base image's
+## CANN build date: the base image links its libllm_datadist.so against a
+## same-branch hixl, and an older pin (v9.3.0-beta.1) omits symbols the
+## datadist needs, WipeTlsKey above all. The symbol-pairing gate in the
+## install stage below fails the build if the pairing drifts again.
+ARG VLLM_HIXL_COMMIT=cf8617188bbcc48e5eeca27572ea27bb80622da4
 ## vLLM Omni v0.34.0rc1 (commit 709dc427) is rebased onto vLLM 0.34.0, the
 ## aligned release the upgrade guide prefers over a main-branch commit.
 ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723
@@ -259,6 +259,24 @@ RUN <<EOF
             "$(readlink -f "${ASCEND_HOME_PATH}/lib64/libcann_hixl.so")"
     fi
     rm -rf /tmp/hixl-host
+
+    # Pair the host library with the image's datadist: every hixl symbol
+    # libllm_datadist.so leaves undefined must be defined by the installed
+    # libcann_hixl.so. A pin older than the base image's CANN build omits
+    # symbols (WipeTlsKey on the 9.3.0 line) and the engine crashes at the
+    # first Mooncake import.
+    hixl_host="$(readlink -f "${ASCEND_HOME_PATH}/lib64/libcann_hixl.so")"
+    datadist="$(find "${ASCEND_HOME_PATH}" -name libllm_datadist.so -print -quit)"
+    if [[ -f "${hixl_host}" && -n "${datadist}" ]]; then
+        missing="$(comm -23 \
+            <(nm -D --undefined-only "${datadist}" | awk '{print $NF}' | grep '4hixl' | sort -u) \
+            <(nm -D --defined-only "${hixl_host}" | awk '{print $NF}' | sort -u))"
+        if [[ -n "${missing}" ]]; then
+            echo "HIXL_DATADIST_MISMATCH: ${hixl_host} lacks symbols ${datadist} needs:" >&2
+            printf '%s\n' "${missing}" >&2
+            exit 1
+        fi
+    fi
 EOF
 
 ## Install vLLM Router

@@ -669,3 +669,135 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
         match=r"requires at least one 'prepared' row",
     ):
         vc_mod.validate_candidate(cand)
+
+
+def test_cann_recipe_must_carry_hixl_datadist_pairing_gate(
+    baseline_template: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_snap = tmp_path / "base"
+    shutil.copytree(baseline_template, base_snap, symlinks=True)
+
+    cand = _clone_candidate(baseline_template, tmp_path)
+    shutil.rmtree(cand / ".git")
+    monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
+
+    # The recipe replaces the hixl host library and carries the build-time
+    # pairing gate, so the candidate validates.
+    vc_mod.validate_candidate(cand)
+
+    # Dropping the pairing gate while still replacing the host library
+    # ships the 9.3.0-line failure it exists to catch: a pin older than the
+    # base image's CANN build omits symbols the image's datadist needs.
+    dockerfile = cand / "pack" / "cann" / "Dockerfile.vllm"
+    text = dockerfile.read_text(encoding="utf-8")
+    dockerfile.write_text(
+        text.replace("HIXL_DATADIST_MISMATCH", "HIXL_PAIRING_CHECK_REMOVED"),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"carries no symbol-pairing gate",
+    ):
+        vc_mod.validate_candidate(cand)
+
+
+def test_recipe_gaining_router_must_reconcile_published_lines(
+    baseline_template: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A baseline whose cann recipe predates the router, as the line was
+    # before the router install entered pack/cann/Dockerfile.vllm.
+    base_snap = tmp_path / "base"
+    shutil.copytree(baseline_template, base_snap, symlinks=True)
+    base_dockerfile = base_snap / "pack" / "cann" / "Dockerfile.vllm"
+    base_dockerfile.write_text(
+        base_dockerfile.read_text(encoding="utf-8").replace(
+            "vllm-router==",
+            "router-removed==",
+        ),
+        encoding="utf-8",
+    )
+
+    cand = _clone_candidate(baseline_template, tmp_path)
+    shutil.rmtree(cand / ".git")
+    monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
+
+    # Attribution sources: the matrix builds the current line, and router
+    # post operations cover the lines they re-ship.
+    built = vc_mod._matrix_vllm_lines(  # noqa: SLF001 - fixture mirrors the gate's attribution source.
+        cand,
+        "pack/matrix.yaml",
+    )
+    patched = vc_mod._post_operation_router_lines(  # noqa: SLF001 - fixture mirrors the gate's attribution source.
+        cand,
+    )
+    assert ("cann", "0.34.0") in built
+    assert ("cann", "0.32.0") in patched
+    assert ("cuda", "0.27.1") in patched
+
+    gaps = {
+        line
+        for line in vc_mod._published_vllm_lines(  # noqa: SLF001 - fixture mirrors the gate's attribution source.
+            cand,
+        )
+        if line[0] == "cann" and line not in built and line not in patched
+    }
+    assert gaps, "the rejection below requires at least one unattributed line"
+
+    # A candidate that introduces the router while published lines stay
+    # unattributed fails validation instead of shipping images the router
+    # cannot run on.
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"newly installs vllm-router, but published non-deprecated line",
+    ):
+        vc_mod.validate_candidate(cand)
+
+    # Rebuilding the unattributed lines through the matrix reconciles the
+    # candidate; pack/matrix.yaml is a writable attribution source.
+    matrix_path = cand / "pack" / "matrix.yaml"
+    matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
+    matrix["rules"].extend(
+        {
+            "backend": "cann",
+            "services": ["vllm"],
+            "args": ["CANN_VERSION=9.2", f"VLLM_VERSION={version}"],
+        }
+        for _, version in sorted(gaps)
+    )
+    matrix_path.write_text(
+        yaml.safe_dump(matrix, sort_keys=False),
+        encoding="utf-8",
+    )
+    vc_mod.validate_candidate(cand)
+
+
+def test_matrix_vllm_lines_skips_malformed_args_without_crashing(
+    tmp_path: Path,
+) -> None:
+    # Post operation matrices are not schema-validated upstream; a malformed
+    # args field must skip the rule instead of raising an unhandled TypeError
+    # out of the validator.
+    matrix = tmp_path / "matrix.yaml"
+    matrix.write_text(
+        "rules:\n"
+        "- backend: cann\n"
+        "  services: [vllm]\n"
+        "  args: 5\n"
+        "- backend: cuda\n"
+        "  services: [vllm]\n"
+        "  args: VLLM_VERSION=0.34.0\n"
+        "- backend: rocm\n"
+        "  services: [vllm]\n"
+        "  args:\n"
+        "  - VLLM_VERSION=0.34.0\n",
+        encoding="utf-8",
+    )
+    lines = vc_mod._matrix_vllm_lines(  # noqa: SLF001 - locks the malformed-args guard.
+        tmp_path,
+        "matrix.yaml",
+    )
+    assert lines == {("rocm", "0.34.0")}

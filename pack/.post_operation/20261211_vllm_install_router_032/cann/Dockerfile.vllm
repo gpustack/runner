@@ -1,0 +1,65 @@
+ARG CANN_VERSION=9.2
+ARG CANN_ARCHS=910b
+ARG VLLM_VERSION=0.32.0
+ARG VLLM_ROUTER_VERSION=0.1.17
+
+FROM gpustack/runner:cann${CANN_VERSION}-${CANN_ARCHS}-vllm${VLLM_VERSION} AS vllm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG TARGETPLATFORM
+ARG TARGETOS
+ARG TARGETARCH
+
+## Install vLLM Router
+##
+## pack/cann/Dockerfile.vllm gained the router after the CANN 9.2 vLLM 0.32.0
+## images were cut, and the line has since left pack/matrix.yaml, so the
+## released 0.32.0 images carry none of it: a disaggregated group deployed on
+## them has no router to run, and GPUStack fails on the router side before any
+## engine starts.
+##
+## Pinned to the 0.1.17 the recipe installs, so 0.30.0, 0.32.0 and 0.34.0
+## images render the same router; 0.1.17 also carries the min_tokens=1
+## prefill fix the 0.30.0 upgrade (20261124) was cut for. The wheel is
+## prebuilt for aarch64 and x86_64, and the router talks to the engine over
+## HTTP, so it carries no in-process ABI with the 0.32.0 vLLM stack and this
+## install cannot move anything already in the image beyond the router's own
+## web dependencies.
+
+ARG VLLM_ROUTER_VERSION
+
+RUN <<EOF
+    # vLLM Router
+
+    uv pip install \
+        vllm-router==${VLLM_ROUTER_VERSION}
+
+    # Fail the build rather than ship an image whose router is missing: the
+    # alternative surfaces as a container that exits at deploy time, one
+    # layer away from anything that explains it.
+    command -v vllm-router >/dev/null
+
+    # Review
+    uv pip tree
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Probe Dependencies
+
+ARG DEPENDENCY_PACKAGES=""
+RUN --mount=type=bind,from=shared,source=probe_dependencies.sh,target=/tmp/probe_dependencies.sh \
+    DEPENDENCY_PACKAGES="${DEPENDENCY_PACKAGES}" bash /tmp/probe_dependencies.sh
+
+## Entrypoint
+
+WORKDIR /
+ENTRYPOINT [ "tini", "--" ]
+
+## Export Dependencies
+
+FROM scratch AS vllm-deps
+
+COPY --from=vllm /etc/gpustack-runner/dependencies.json /
