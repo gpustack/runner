@@ -6,7 +6,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.3-a3-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -29,7 +29,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.3-a3-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -52,7 +52,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-a3-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -75,7 +75,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-a3-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -98,7 +98,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-a3-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -123,7 +123,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-a3-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -148,25 +148,6 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "1.0.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann9.1-a3-sglang1.0.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.37.0",
-      "sgl-kernel-npu": "2026.11.0.post4",
-      "sglang": "1.0.0",
-      "torch": "2.10.0+cpu",
-      "torch-npu": "2.10.0.post6",
-      "transformers": "5.19.0"
-    }
-  },
-  {
-    "backend": "cann",
-    "backend_version": "9.1",
-    "original_backend_version": "9.1.0",
-    "backend_variant": "a3",
-    "service": "sglang",
-    "service_version": "1.0.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang1.0.0",
     "deprecated": false,
@@ -185,8 +166,27 @@
     "original_backend_version": "9.1.0",
     "backend_variant": "a3",
     "service": "sglang",
-    "service_version": "0.5.23",
+    "service_version": "1.0.0",
     "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.1-a3-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "a3",
+    "service": "sglang",
+    "service_version": "0.5.23",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -206,7 +206,7 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "0.5.23",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -226,7 +226,7 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -246,7 +246,7 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-a3-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -266,7 +266,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-a3-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -291,7 +291,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-a3-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -316,7 +316,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-a3-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -341,7 +341,7 @@
     "backend_variant": "a3",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-a3-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -410,7 +410,7 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "0.5.20",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.0-a3-sglang0.5.20",
     "deprecated": false,
     "dependencies": {
@@ -430,7 +430,7 @@
     "backend_variant": "a3",
     "service": "sglang",
     "service_version": "0.5.20",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.0-a3-sglang0.5.20",
     "deprecated": false,
     "dependencies": {
@@ -934,7 +934,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.3-950-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -955,7 +955,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.3-950-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -976,7 +976,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-950-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -997,7 +997,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-950-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -1018,7 +1018,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-950-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -1041,7 +1041,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-950-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -1064,25 +1064,6 @@
     "backend_variant": "950",
     "service": "sglang",
     "service_version": "1.0.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann9.1-950-sglang1.0.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.37.0",
-      "sgl-kernel-npu": "2026.11.0.post4",
-      "sglang": "1.0.0",
-      "torch": "2.10.0+cpu",
-      "torch-npu": "2.10.0.post6",
-      "transformers": "5.19.0"
-    }
-  },
-  {
-    "backend": "cann",
-    "backend_version": "9.1",
-    "original_backend_version": "9.1.0",
-    "backend_variant": "950",
-    "service": "sglang",
-    "service_version": "1.0.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-950-sglang1.0.0",
     "deprecated": false,
@@ -1101,8 +1082,27 @@
     "original_backend_version": "9.1.0",
     "backend_variant": "950",
     "service": "sglang",
-    "service_version": "0.5.23",
+    "service_version": "1.0.0",
     "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.1-950-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post6",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "950",
+    "service": "sglang",
+    "service_version": "0.5.23",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-950-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -1122,7 +1122,7 @@
     "backend_variant": "950",
     "service": "sglang",
     "service_version": "0.5.23",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-950-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -1142,7 +1142,7 @@
     "backend_variant": "950",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-950-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -1162,7 +1162,7 @@
     "backend_variant": "950",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-950-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -1182,7 +1182,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-950-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -1205,7 +1205,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-950-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -1228,7 +1228,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-950-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -1251,7 +1251,7 @@
     "backend_variant": "950",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-950-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -1314,7 +1314,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.3-910b-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -1337,7 +1337,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.3-910b-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -1360,29 +1360,6 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann9.2-910b-vllm0.32.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.40.0",
-      "mooncake-transfer-engine": "0.3.14",
-      "ray": "2.48.0",
-      "torch": "2.10.0+cpu",
-      "torch-npu": "2.10.0.post7",
-      "transformers": "5.19.0",
-      "vllm": "0.32.0+empty",
-      "vllm-ascend": "0.32.0rc1",
-      "vllm-omni": "0.32.1.dev0+g5917730a4.d20261115.cpu",
-      "vllm-router": "0.1.17"
-    }
-  },
-  {
-    "backend": "cann",
-    "backend_version": "9.2",
-    "original_backend_version": "9.2.1",
-    "backend_variant": "910b",
-    "service": "vllm",
-    "service_version": "0.32.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-910b-vllm0.32.0",
     "deprecated": false,
@@ -1405,8 +1382,31 @@
     "original_backend_version": "9.2.1",
     "backend_variant": "910b",
     "service": "vllm",
-    "service_version": "0.30.0",
+    "service_version": "0.32.0",
     "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.2-910b-vllm0.32.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.40.0",
+      "mooncake-transfer-engine": "0.3.14",
+      "ray": "2.48.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post7",
+      "transformers": "5.19.0",
+      "vllm": "0.32.0+empty",
+      "vllm-ascend": "0.32.0rc1",
+      "vllm-omni": "0.32.1.dev0+g5917730a4.d20261115.cpu",
+      "vllm-router": "0.1.17"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.2",
+    "original_backend_version": "9.2.1",
+    "backend_variant": "910b",
+    "service": "vllm",
+    "service_version": "0.30.0",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-910b-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -1431,7 +1431,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-910b-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -1456,7 +1456,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-910b-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -1481,7 +1481,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-910b-vllm0.30.0",
     "deprecated": true,
     "dependencies": {
@@ -1506,7 +1506,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.1-910b-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -1531,7 +1531,7 @@
     "backend_variant": "910b",
     "service": "vllm",
     "service_version": "0.27.1",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.1-910b-vllm0.27.1",
     "deprecated": false,
     "dependencies": {
@@ -1600,7 +1600,7 @@
     "backend_variant": "910b",
     "service": "sglang",
     "service_version": "0.5.20",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.0-910b-sglang0.5.20",
     "deprecated": false,
     "dependencies": {
@@ -1620,7 +1620,7 @@
     "backend_variant": "910b",
     "service": "sglang",
     "service_version": "0.5.20",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.0-910b-sglang0.5.20",
     "deprecated": false,
     "dependencies": {
@@ -2010,17 +2010,6 @@
   {
     "backend": "cann",
     "backend_version": "8.2",
-    "original_backend_version": "8.2.rc1",
-    "backend_variant": "910b",
-    "service": "mindie",
-    "service_version": "2.1.rc1",
-    "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:cann8.2-910b-mindie2.1.rc1",
-    "deprecated": true
-  },
-  {
-    "backend": "cann",
-    "backend_version": "8.2",
     "original_backend_version": "8.2.rc2",
     "backend_variant": "910b",
     "service": "mindie",
@@ -2032,17 +2021,6 @@
   {
     "backend": "cann",
     "backend_version": "8.2",
-    "original_backend_version": "8.2.rc1",
-    "backend_variant": "910b",
-    "service": "mindie",
-    "service_version": "2.1.rc1",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann8.2-910b-mindie2.1.rc1",
-    "deprecated": true
-  },
-  {
-    "backend": "cann",
-    "backend_version": "8.2",
     "original_backend_version": "8.2.rc2",
     "backend_variant": "910b",
     "service": "mindie",
@@ -2050,6 +2028,28 @@
     "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann8.2-910b-mindie2.1.rc2",
     "deprecated": false
+  },
+  {
+    "backend": "cann",
+    "backend_version": "8.2",
+    "original_backend_version": "8.2.rc1",
+    "backend_variant": "910b",
+    "service": "mindie",
+    "service_version": "2.1.rc1",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann8.2-910b-mindie2.1.rc1",
+    "deprecated": true
+  },
+  {
+    "backend": "cann",
+    "backend_version": "8.2",
+    "original_backend_version": "8.2.rc1",
+    "backend_variant": "910b",
+    "service": "mindie",
+    "service_version": "2.1.rc1",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann8.2-910b-mindie2.1.rc1",
+    "deprecated": true
   },
   {
     "backend": "cann",
@@ -2212,7 +2212,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.3-310p-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -2234,7 +2234,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.34.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.3-310p-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
@@ -2256,7 +2256,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-310p-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -2278,7 +2278,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-310p-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
@@ -2300,7 +2300,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cann9.2-310p-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -2322,7 +2322,7 @@
     "backend_variant": "310p",
     "service": "vllm",
     "service_version": "0.30.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann9.2-310p-vllm0.30.0",
     "deprecated": false,
     "dependencies": {
@@ -2335,28 +2335,6 @@
       "vllm-ascend": "0.30.0.post2",
       "vllm-omni": "0.30.0+cpu",
       "vllm-router": "0.1.17"
-    }
-  },
-  {
-    "backend": "cann",
-    "backend_version": "9.1",
-    "original_backend_version": "9.1.0",
-    "backend_variant": "310p",
-    "service": "vllm",
-    "service_version": "0.30.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann9.1-310p-vllm0.30.0",
-    "deprecated": true,
-    "dependencies": {
-      "diffusers": "0.40.0",
-      "ray": "2.48.0",
-      "torch": "2.10.0+cpu",
-      "torch-npu": "2.10.0.post4",
-      "transformers": "5.14.1",
-      "vllm": "0.30.0+empty",
-      "vllm-ascend": "0.30.0.post2",
-      "vllm-omni": "0.30.0+cpu",
-      "vllm-router": "0.1.15"
     }
   },
   {
@@ -2385,19 +2363,19 @@
     "original_backend_version": "9.1.0",
     "backend_variant": "310p",
     "service": "vllm",
-    "service_version": "0.27.1",
+    "service_version": "0.30.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann9.1-310p-vllm0.27.1",
-    "deprecated": false,
+    "docker_image": "gpustack/runner:cann9.1-310p-vllm0.30.0",
+    "deprecated": true,
     "dependencies": {
-      "diffusers": "0.38.0",
+      "diffusers": "0.40.0",
       "ray": "2.48.0",
       "torch": "2.10.0+cpu",
       "torch-npu": "2.10.0.post4",
       "transformers": "5.14.1",
-      "vllm": "0.27.1+empty",
-      "vllm-ascend": "0.27.1rc1",
-      "vllm-omni": "0.27.0rc1+cpu",
+      "vllm": "0.30.0+empty",
+      "vllm-ascend": "0.30.0.post2",
+      "vllm-omni": "0.30.0+cpu",
       "vllm-router": "0.1.15"
     }
   },
@@ -2418,6 +2396,28 @@
       "transformers": "5.14.1",
       "vllm": "0.27.1+empty",
       "vllm-ascend": "0.27.1rc1",
+      "vllm-router": "0.1.15"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.1",
+    "original_backend_version": "9.1.0",
+    "backend_variant": "310p",
+    "service": "vllm",
+    "service_version": "0.27.1",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.1-310p-vllm0.27.1",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.38.0",
+      "ray": "2.48.0",
+      "torch": "2.10.0+cpu",
+      "torch-npu": "2.10.0.post4",
+      "transformers": "5.14.1",
+      "vllm": "0.27.1+empty",
+      "vllm-ascend": "0.27.1rc1",
+      "vllm-omni": "0.27.0rc1+cpu",
       "vllm-router": "0.1.15"
     }
   },
@@ -2640,17 +2640,6 @@
   {
     "backend": "cann",
     "backend_version": "8.2",
-    "original_backend_version": "8.2.rc1",
-    "backend_variant": "310p",
-    "service": "mindie",
-    "service_version": "2.1.rc1",
-    "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:cann8.2-310p-mindie2.1.rc1",
-    "deprecated": true
-  },
-  {
-    "backend": "cann",
-    "backend_version": "8.2",
     "original_backend_version": "8.2.rc2",
     "backend_variant": "310p",
     "service": "mindie",
@@ -2662,17 +2651,6 @@
   {
     "backend": "cann",
     "backend_version": "8.2",
-    "original_backend_version": "8.2.rc1",
-    "backend_variant": "310p",
-    "service": "mindie",
-    "service_version": "2.1.rc1",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cann8.2-310p-mindie2.1.rc1",
-    "deprecated": true
-  },
-  {
-    "backend": "cann",
-    "backend_version": "8.2",
     "original_backend_version": "8.2.rc2",
     "backend_variant": "310p",
     "service": "mindie",
@@ -2680,6 +2658,28 @@
     "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cann8.2-310p-mindie2.1.rc2",
     "deprecated": false
+  },
+  {
+    "backend": "cann",
+    "backend_version": "8.2",
+    "original_backend_version": "8.2.rc1",
+    "backend_variant": "310p",
+    "service": "mindie",
+    "service_version": "2.1.rc1",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann8.2-310p-mindie2.1.rc1",
+    "deprecated": true
+  },
+  {
+    "backend": "cann",
+    "backend_version": "8.2",
+    "original_backend_version": "8.2.rc1",
+    "backend_variant": "310p",
+    "service": "mindie",
+    "service_version": "2.1.rc1",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann8.2-310p-mindie2.1.rc1",
+    "deprecated": true
   },
   {
     "backend": "cann",
@@ -2743,7 +2743,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "1.0.0",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda13.0-sglang1.0.0",
     "deprecated": false,
     "dependencies": {
@@ -2764,7 +2764,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "1.0.0",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang1.0.0",
     "deprecated": false,
     "dependencies": {
@@ -2785,7 +2785,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.23",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -2807,7 +2807,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.23",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.23",
     "deprecated": false,
     "dependencies": {
@@ -2829,7 +2829,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -2851,7 +2851,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.22",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.22",
     "deprecated": false,
     "dependencies": {
@@ -2873,7 +2873,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.21",
-    "platform": "linux/arm64",
+    "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.21",
     "deprecated": false,
     "dependencies": {
@@ -2895,7 +2895,7 @@
     "backend_variant": "",
     "service": "sglang",
     "service_version": "0.5.21",
-    "platform": "linux/amd64",
+    "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.21",
     "deprecated": false,
     "dependencies": {
@@ -2997,30 +2997,6 @@
     "platform": "linux/arm64",
     "docker_image": "gpustack/runner:cuda13.0-sglang0.5.12.post1",
     "deprecated": false
-  },
-  {
-    "backend": "cuda",
-    "backend_version": "13.0",
-    "original_backend_version": "13.0.3",
-    "backend_variant": "",
-    "service": "vllm",
-    "service_version": "0.34.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda13.0-vllm0.34.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.42.0",
-      "flashinfer-python": "0.7.3",
-      "lmcache": "0.5.6",
-      "mooncake-transfer-engine": "0.3.14",
-      "ray": "2.54.0",
-      "runai-model-streamer": "0.17.3",
-      "torch": "2.14.0",
-      "transformers": "5.22.2",
-      "vllm": "0.34.0",
-      "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261120",
-      "vllm-router": "0.1.17"
-    }
   },
   {
     "backend": "cuda",
@@ -3052,21 +3028,21 @@
     "original_backend_version": "13.0.3",
     "backend_variant": "",
     "service": "vllm",
-    "service_version": "0.33.0",
+    "service_version": "0.34.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda13.0-vllm0.33.0",
+    "docker_image": "gpustack/runner:cuda13.0-vllm0.34.0",
     "deprecated": false,
     "dependencies": {
-      "diffusers": "0.40.0",
-      "flashinfer-python": "0.7.2.post1",
+      "diffusers": "0.42.0",
+      "flashinfer-python": "0.7.3",
       "lmcache": "0.5.6",
-      "mooncake-transfer-engine": "0.3.13.post1",
+      "mooncake-transfer-engine": "0.3.14",
       "ray": "2.54.0",
-      "runai-model-streamer": "0.17.1",
-      "torch": "2.14.0+cu130",
-      "transformers": "5.19.0",
-      "vllm": "0.33.0",
-      "vllm-omni": "0.33.0rc2.dev0+g4b63581cf.d20261104",
+      "runai-model-streamer": "0.17.3",
+      "torch": "2.14.0",
+      "transformers": "5.22.2",
+      "vllm": "0.34.0",
+      "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261120",
       "vllm-router": "0.1.17"
     }
   },
@@ -3100,22 +3076,22 @@
     "original_backend_version": "13.0.3",
     "backend_variant": "",
     "service": "vllm",
-    "service_version": "0.32.0",
+    "service_version": "0.33.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda13.0-vllm0.32.0",
+    "docker_image": "gpustack/runner:cuda13.0-vllm0.33.0",
     "deprecated": false,
     "dependencies": {
       "diffusers": "0.40.0",
-      "flashinfer-python": "0.7.0.post1",
+      "flashinfer-python": "0.7.2.post1",
       "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.13.post1",
       "ray": "2.54.0",
-      "runai-model-streamer": "0.17.0",
-      "torch": "2.13.0+cu130",
+      "runai-model-streamer": "0.17.1",
+      "torch": "2.14.0+cu130",
       "transformers": "5.19.0",
-      "vllm": "0.32.0",
-      "vllm-omni": "0.32.0rc1",
-      "vllm-router": "0.1.16"
+      "vllm": "0.33.0",
+      "vllm-omni": "0.33.0rc2.dev0+g4b63581cf.d20261104",
+      "vllm-router": "0.1.17"
     }
   },
   {
@@ -3148,9 +3124,9 @@
     "original_backend_version": "13.0.3",
     "backend_variant": "",
     "service": "vllm",
-    "service_version": "0.31.0",
+    "service_version": "0.32.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda13.0-vllm0.31.0",
+    "docker_image": "gpustack/runner:cuda13.0-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
       "diffusers": "0.40.0",
@@ -3158,12 +3134,12 @@
       "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.13.post1",
       "ray": "2.54.0",
-      "runai-model-streamer": "0.16.1",
+      "runai-model-streamer": "0.17.0",
       "torch": "2.13.0+cu130",
-      "transformers": "5.14.1",
-      "vllm": "0.31.0",
-      "vllm-omni": "0.31.0rc2.dev0+g6dd0d1f93.d20261011",
-      "vllm-router": "0.1.15"
+      "transformers": "5.19.0",
+      "vllm": "0.32.0",
+      "vllm-omni": "0.32.0rc1",
+      "vllm-router": "0.1.16"
     }
   },
   {
@@ -3193,24 +3169,24 @@
   {
     "backend": "cuda",
     "backend_version": "13.0",
-    "original_backend_version": "13.0.1",
+    "original_backend_version": "13.0.3",
     "backend_variant": "",
     "service": "vllm",
-    "service_version": "0.30.0",
+    "service_version": "0.31.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda13.0-vllm0.30.0",
+    "docker_image": "gpustack/runner:cuda13.0-vllm0.31.0",
     "deprecated": false,
     "dependencies": {
       "diffusers": "0.40.0",
-      "flashinfer-python": "0.6.18.post1",
-      "lmcache": "0.5.4",
+      "flashinfer-python": "0.7.0.post1",
+      "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.13.post1",
       "ray": "2.54.0",
       "runai-model-streamer": "0.16.1",
       "torch": "2.13.0+cu130",
       "transformers": "5.14.1",
-      "vllm": "0.30.0",
-      "vllm-omni": "0.30.1.dev0+ga8576ccb7.d20261011",
+      "vllm": "0.31.0",
+      "vllm-omni": "0.31.0rc2.dev0+g6dd0d1f93.d20261011",
       "vllm-router": "0.1.15"
     }
   },
@@ -3244,6 +3220,30 @@
     "original_backend_version": "13.0.1",
     "backend_variant": "",
     "service": "vllm",
+    "service_version": "0.30.0",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cuda13.0-vllm0.30.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.40.0",
+      "flashinfer-python": "0.6.18.post1",
+      "lmcache": "0.5.4",
+      "mooncake-transfer-engine": "0.3.13.post1",
+      "ray": "2.54.0",
+      "runai-model-streamer": "0.16.1",
+      "torch": "2.13.0+cu130",
+      "transformers": "5.14.1",
+      "vllm": "0.30.0",
+      "vllm-omni": "0.30.1.dev0+ga8576ccb7.d20261011",
+      "vllm-router": "0.1.15"
+    }
+  },
+  {
+    "backend": "cuda",
+    "backend_version": "13.0",
+    "original_backend_version": "13.0.1",
+    "backend_variant": "",
+    "service": "vllm",
     "service_version": "0.29.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda13.0-vllm0.29.0",
@@ -3667,30 +3667,6 @@
     "backend_variant": "",
     "service": "vllm",
     "service_version": "0.32.0",
-    "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda12.9-vllm0.32.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.40.0",
-      "flashinfer-python": "0.7.0.post1",
-      "lmcache": "0.5.6",
-      "mooncake-transfer-engine": "0.3.13.post1",
-      "ray": "2.54.0",
-      "runai-model-streamer": "0.17.0",
-      "torch": "2.13.0+cu129",
-      "transformers": "5.19.0",
-      "vllm": "0.32.0+cu129",
-      "vllm-omni": "0.32.0rc1",
-      "vllm-router": "0.1.16"
-    }
-  },
-  {
-    "backend": "cuda",
-    "backend_version": "12.9",
-    "original_backend_version": "12.9.1",
-    "backend_variant": "",
-    "service": "vllm",
-    "service_version": "0.32.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda12.9-vllm0.32.0",
     "deprecated": false,
@@ -3714,9 +3690,9 @@
     "original_backend_version": "12.9.1",
     "backend_variant": "",
     "service": "vllm",
-    "service_version": "0.31.0",
+    "service_version": "0.32.0",
     "platform": "linux/arm64",
-    "docker_image": "gpustack/runner:cuda12.9-vllm0.31.0",
+    "docker_image": "gpustack/runner:cuda12.9-vllm0.32.0",
     "deprecated": false,
     "dependencies": {
       "diffusers": "0.40.0",
@@ -3724,12 +3700,12 @@
       "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.13.post1",
       "ray": "2.54.0",
-      "runai-model-streamer": "0.16.1",
+      "runai-model-streamer": "0.17.0",
       "torch": "2.13.0+cu129",
-      "transformers": "5.14.1",
-      "vllm": "0.31.0+cu129",
-      "vllm-omni": "0.31.0rc2.dev0+g6dd0d1f93.d20261011",
-      "vllm-router": "0.1.15"
+      "transformers": "5.19.0",
+      "vllm": "0.32.0+cu129",
+      "vllm-omni": "0.32.0rc1",
+      "vllm-router": "0.1.16"
     }
   },
   {
@@ -3762,6 +3738,30 @@
     "original_backend_version": "12.9.1",
     "backend_variant": "",
     "service": "vllm",
+    "service_version": "0.31.0",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cuda12.9-vllm0.31.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.40.0",
+      "flashinfer-python": "0.7.0.post1",
+      "lmcache": "0.5.6",
+      "mooncake-transfer-engine": "0.3.13.post1",
+      "ray": "2.54.0",
+      "runai-model-streamer": "0.16.1",
+      "torch": "2.13.0+cu129",
+      "transformers": "5.14.1",
+      "vllm": "0.31.0+cu129",
+      "vllm-omni": "0.31.0rc2.dev0+g6dd0d1f93.d20261011",
+      "vllm-router": "0.1.15"
+    }
+  },
+  {
+    "backend": "cuda",
+    "backend_version": "12.9",
+    "original_backend_version": "12.9.1",
+    "backend_variant": "",
+    "service": "vllm",
     "service_version": "0.29.0",
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:cuda12.9-vllm0.29.0",
@@ -4250,10 +4250,10 @@
     "original_backend_version": "12.8.1",
     "backend_variant": "",
     "service": "sglang",
-    "service_version": "0.5.5",
+    "service_version": "0.5.5.post3",
     "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:cuda12.8-sglang0.5.5",
-    "deprecated": true
+    "docker_image": "gpustack/runner:cuda12.8-sglang0.5.5.post3",
+    "deprecated": false
   },
   {
     "backend": "cuda",
@@ -4261,10 +4261,10 @@
     "original_backend_version": "12.8.1",
     "backend_variant": "",
     "service": "sglang",
-    "service_version": "0.5.5.post3",
+    "service_version": "0.5.5",
     "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:cuda12.8-sglang0.5.5.post3",
-    "deprecated": false
+    "docker_image": "gpustack/runner:cuda12.8-sglang0.5.5",
+    "deprecated": true
   },
   {
     "backend": "cuda",
@@ -5323,6 +5323,71 @@
   },
   {
     "backend": "rocm",
+    "backend_version": "10.0",
+    "original_backend_version": "10.0.0",
+    "backend_variant": "",
+    "service": "sglang",
+    "service_version": "1.0.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:rocm10.0-sglang1.0.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "lmcache": "0.5.6",
+      "sglang": "1.0.0",
+      "sglang-kernel": "0.4.11",
+      "torch": "2.11.0+rocm10.0.0",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "rocm",
+    "backend_version": "10.0",
+    "original_backend_version": "10.0.0",
+    "backend_variant": "",
+    "service": "vllm",
+    "service_version": "0.34.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:rocm10.0-vllm0.34.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.42.0",
+      "flash-attn": "2.8.3",
+      "lmcache": "0.5.6",
+      "mooncake-transfer-engine": "0.3.14",
+      "ray": "2.54.0",
+      "runai-model-streamer": "0.17.1",
+      "torch": "2.13.0+rocm10.0.0",
+      "transformers": "5.22.0",
+      "vllm": "0.34.0+rocm100",
+      "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261120.rocm"
+    }
+  },
+  {
+    "backend": "rocm",
+    "backend_version": "10.0",
+    "original_backend_version": "10.0.0",
+    "backend_variant": "",
+    "service": "vllm",
+    "service_version": "0.33.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:rocm10.0-vllm0.33.0",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.40.0",
+      "flash-attn": "2.8.3",
+      "lmcache": "0.5.6",
+      "mooncake-transfer-engine": "0.3.13.post1",
+      "ray": "2.54.0",
+      "runai-model-streamer": "0.15.7",
+      "torch": "2.13.0+rocm10.0.0",
+      "transformers": "5.19.0",
+      "vllm": "0.33.0+rocm100",
+      "vllm-omni": "0.33.0rc2.dev0+g4b63581cf.d20261105.rocm"
+    }
+  },
+  {
+    "backend": "rocm",
     "backend_version": "7.2",
     "original_backend_version": "7.2.1",
     "backend_variant": "",
@@ -5902,70 +5967,5 @@
     "platform": "linux/amd64",
     "docker_image": "gpustack/runner:rocm6.3-vllm0.10.0",
     "deprecated": true
-  },
-  {
-    "backend": "rocm",
-    "backend_version": "10.0",
-    "original_backend_version": "10.0.0",
-    "backend_variant": "",
-    "service": "sglang",
-    "service_version": "1.0.0",
-    "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:rocm10.0-sglang1.0.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.37.0",
-      "lmcache": "0.5.6",
-      "sglang": "1.0.0",
-      "sglang-kernel": "0.4.11",
-      "torch": "2.11.0+rocm10.0.0",
-      "transformers": "5.19.0"
-    }
-  },
-  {
-    "backend": "rocm",
-    "backend_version": "10.0",
-    "original_backend_version": "10.0.0",
-    "backend_variant": "",
-    "service": "vllm",
-    "service_version": "0.34.0",
-    "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:rocm10.0-vllm0.34.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.42.0",
-      "flash-attn": "2.8.3",
-      "lmcache": "0.5.6",
-      "mooncake-transfer-engine": "0.3.14",
-      "ray": "2.54.0",
-      "runai-model-streamer": "0.17.1",
-      "torch": "2.13.0+rocm10.0.0",
-      "transformers": "5.22.0",
-      "vllm": "0.34.0+rocm100",
-      "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261120.rocm"
-    }
-  },
-  {
-    "backend": "rocm",
-    "backend_version": "10.0",
-    "original_backend_version": "10.0.0",
-    "backend_variant": "",
-    "service": "vllm",
-    "service_version": "0.33.0",
-    "platform": "linux/amd64",
-    "docker_image": "gpustack/runner:rocm10.0-vllm0.33.0",
-    "deprecated": false,
-    "dependencies": {
-      "diffusers": "0.40.0",
-      "flash-attn": "2.8.3",
-      "lmcache": "0.5.6",
-      "mooncake-transfer-engine": "0.3.13.post1",
-      "ray": "2.54.0",
-      "runai-model-streamer": "0.15.7",
-      "torch": "2.13.0+rocm10.0.0",
-      "transformers": "5.19.0",
-      "vllm": "0.33.0+rocm100",
-      "vllm-omni": "0.33.0rc2.dev0+g4b63581cf.d20261105.rocm"
-    }
   }
 ]
