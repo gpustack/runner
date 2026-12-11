@@ -773,3 +773,31 @@ def test_recipe_gaining_router_must_reconcile_published_lines(
         encoding="utf-8",
     )
     vc_mod.validate_candidate(cand)
+
+
+def test_matrix_vllm_lines_skips_malformed_args_without_crashing(
+    tmp_path: Path,
+) -> None:
+    # Post operation matrices are not schema-validated upstream; a malformed
+    # args field must skip the rule instead of raising an unhandled TypeError
+    # out of the validator.
+    matrix = tmp_path / "matrix.yaml"
+    matrix.write_text(
+        "rules:\n"
+        "- backend: cann\n"
+        "  services: [vllm]\n"
+        "  args: 5\n"
+        "- backend: cuda\n"
+        "  services: [vllm]\n"
+        "  args: VLLM_VERSION=0.34.0\n"
+        "- backend: rocm\n"
+        "  services: [vllm]\n"
+        "  args:\n"
+        "  - VLLM_VERSION=0.34.0\n",
+        encoding="utf-8",
+    )
+    lines = vc_mod._matrix_vllm_lines(  # noqa: SLF001 - locks the malformed-args guard.
+        tmp_path,
+        "matrix.yaml",
+    )
+    assert lines == {("rocm", "0.34.0")}

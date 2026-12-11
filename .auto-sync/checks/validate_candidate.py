@@ -2552,7 +2552,12 @@ def _matrix_vllm_lines(root: Path, rel: str) -> set[tuple[str, str]]:
             continue
         if "vllm" not in services:
             continue
-        for arg in rule.get("args") or []:
+        args = rule.get("args")
+        if not isinstance(args, list):
+            # Post operation matrices are not schema-validated upstream, so a
+            # malformed args field skips the rule instead of crashing the gate.
+            continue
+        for arg in args:
             if isinstance(arg, str) and arg.startswith("VLLM_VERSION="):
                 version = arg.split("=", 1)[1]
                 if version:
