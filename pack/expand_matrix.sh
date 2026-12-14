@@ -29,66 +29,84 @@ RULES="$(yq '.[]' \
     --indent 0 \
     "${MATRIX_WORKSPACE}/matrix.yaml")"
 if [[ "${INPUT_BACKEND}" != "all" ]]; then
-    RULES="$(echo "${RULES}" | jq -cr \
+    RULES="$(printf '%s' "${RULES}" | jq -cr \
         --arg backend "${INPUT_BACKEND}" \
-        '.[] | select(.backend == $backend)' | jq -cs .)"
+        '[.[] | select(.backend == $backend)]')"
 fi
 
 # Skip unsupported pairs before reading Dockerfile defaults.
-RULES="$(echo "${RULES}" | jq -cr \
+RULES="$(printf '%s' "${RULES}" | jq -cr \
     --arg target "${INPUT_TARGET}" \
     'map(select((.services // []) | index($target)))')"
 
-# Iterate all backends to gain the ARGs from the given Dockerfile.
-BACKENDS="$(echo "${RULES}" | jq -r '.[] | .backend' | sort -u | jq -R . | jq -cs .)"
-for BACKEND in $(echo "${BACKENDS}" | jq -cr '.[]'); do
-    # Get the Dockerfile path for the backend.
+# Parse INPUT_ARGS once before iterating rules to avoid mutating it in the loop.
+EXTRA_ARGS_JSON="[]"
+if [[ -n "${INPUT_ARGS:-}" ]]; then
+    EXTRA_ARGS_JSON="$(printf '%s' "${INPUT_ARGS}" | jq -Rcs \
+        'split("\n") | map(split(" ")) | add | map(select(. != null and . != "null" and . != ""))')"
+fi
+
+# Resolve each rule's Dockerfile (honoring optional flavor) and merge its ARG defaults.
+RULE_COUNT="$(printf '%s' "${RULES}" | jq -r 'length')"
+for ((RULE_IDX = 0; RULE_IDX < RULE_COUNT; RULE_IDX++)); do
+    BACKEND="$(printf '%s' "${RULES}" | jq -r --argjson idx "${RULE_IDX}" '.[$idx].backend')"
+    FLAVOR="$(printf '%s' "${RULES}" | jq -r --argjson idx "${RULE_IDX}" '
+        .[$idx].flavor as $f
+        | if $f == null then ""
+          elif ($f | type) == "string" and ($f | test("\\A[a-z0-9][a-z0-9_-]*\\z")) then $f
+          else error("Invalid Dockerfile flavor for rule " + ($idx | tostring))
+          end
+    ')"
     DOCKERFILE="$("$(dirname "${BASH_SOURCE[0]}")/resolve_dockerfile.sh" \
-        "${INPUT_WORKSPACE}" "${BACKEND}" "${INPUT_TARGET}" "${INPUT_POST_OPERATION}")"
+        "${INPUT_WORKSPACE}" "${BACKEND}" "${INPUT_TARGET}" "${INPUT_POST_OPERATION}" "${FLAVOR}")"
 
-    # Merge the extension args into rules.
-    if [[ -n "${INPUT_ARGS}" ]]; then
-        INPUT_ARGS="$(echo "${INPUT_ARGS}" | jq -R 'split(" ")' | jq -cr 'map(select(. != null and . != "null" and . != ""))')"
-        RULES="$(echo "${RULES}" | jq -cr \
-            --arg backend "${BACKEND}" \
-            --argjson args "${INPUT_ARGS}" \
-            'map(if .backend == $backend then .args = .args + $args else . end)')"
-    fi
+    FULL_ARGS="$({ grep -E '^ARG[[:space:]]+[A-Za-z0-9_]+=.*' "${DOCKERFILE}" || true; } \
+        | sed -E 's/^ARG[[:space:]]+//;s/[[:space:]]+$//;s/="/=/;s/"$//' \
+        | jq -R 'select(length > 0)' | jq -cs .)"
 
-    # Merge the Dockerfile ARGs into rules.
-    FULL_ARGS="$(grep -E '^ARG\s+(\w+)=.*' "${DOCKERFILE}" | sed 's/^ARG[[:space:]]+*//;s/[[:space:]]+$//;s/="/=/;s/"$//' | jq -R . | jq -cs .)"
-    if [[ "${FULL_ARGS}" == "[\"\"]" ]]; then
-        continue
-    fi
-    RULES="$(echo "${RULES}" | jq -cr \
-        --arg backend "${BACKEND}" \
+    RULES="$(printf '%s' "${RULES}" | jq -cr \
+        --argjson idx "${RULE_IDX}" \
+        --arg flavor "${FLAVOR}" \
+        --argjson extra_args "${EXTRA_ARGS_JSON}" \
         --argjson full_args "${FULL_ARGS}" \
-        'map(if .backend == $backend then {full_args: $full_args} + . else . end)')"
+        '.[$idx] |= (
+            {full_args: $full_args} + . + {
+                flavor: $flavor,
+                args: ((.args // []) + $extra_args)
+            }
+        )')"
 done
 
 # Iterate all items of rules to generate the matrix.
 MANIFEST_JOBS="{}"
 BUILD_JOBS="[]"
-for RULE in $(echo "${RULES}" | jq -cr '.[]'); do
-    # Prepare environment variables for sourcing.
-    echo "${RULE}" | jq -cr '.full_args + .args' | jq -r '. | map("export " + .) | .[]' >"${INPUT_TEMPDIR}/envs_shared"
+for ((RULE_IDX = 0; RULE_IDX < RULE_COUNT; RULE_IDX++)); do
+    RULE="$(printf '%s' "${RULES}" | jq -c --argjson idx "${RULE_IDX}" '.[$idx]')"
 
-    # Extract backend.
-    BACKEND="$(echo "${RULE}" | jq -cr '.backend')"
-    BACKEND_UPPER="$(echo "${BACKEND}" | tr '[:lower:]' '[:upper:]')"
-    BACKEND_VARIANT=""
-    {
-        echo "export ORIGINAL_BACKEND_VERSION=\${${BACKEND_UPPER}_VERSION}"
-        cat <<EOT
-IFS="." read -r BV_MAJOR BV_MINOR BV_PATCH BV_POST <<<"\${ORIGINAL_BACKEND_VERSION}"
-export BACKEND_VERSION="\${BV_MAJOR}.\${BV_MINOR}"
-EOT
-        if [[ "${BACKEND}" == "cann" ]]; then
-            echo "export BACKEND_VARIANT=\${${BACKEND_UPPER}_ARCHS}"
-        fi
-    } >>"${INPUT_TEMPDIR}/envs_shared"
+    # Prepare safely double-quoted export statements in memory (no temp files on disk).
+    SHARED_ENV_EXPORTS="$(printf '%s' "${RULE}" | jq -r '
+        (.full_args + .args)
+        | map(
+            if test("\\A[A-Za-z_][A-Za-z0-9_]*=.*\\z") then
+                capture("\\A(?<k>[A-Za-z_][A-Za-z0-9_]*)=(?<v>.*)\\z")
+                | "export \(.k)=\"\(.v | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | gsub("`"; "\\`") | gsub("\\$\\("; "\\$("))\""
+            else
+                error("Invalid build arg assignment: " + .)
+            end
+          )
+        | .[]
+    ')"
+
+    # Extract backend and flavor.
+    BACKEND="$(printf '%s' "${RULE}" | jq -cr '.backend')"
+    BACKEND_UPPER="$(printf '%s' "${BACKEND}" | tr '[:lower:]' '[:upper:]')"
+    FLAVOR="$(printf '%s' "${RULE}" | jq -r '.flavor // ""')"
+    BACKEND_VARIANT_EXPORT=""
+    if [[ "${BACKEND}" == "cann" ]]; then
+        BACKEND_VARIANT_EXPORT="export BACKEND_VARIANT=\"\${${BACKEND_UPPER}_ARCHS:-}\""
+    fi
     # Extract args.
-    ARGS="$(echo "${RULE}" | jq -cr '.args')"
+    ARGS="$(printf '%s' "${RULE}" | jq -cr '.args')"
 
     # Prepare tag prefix/suffix.
     TAG_PREFIX="${BACKEND}\${BACKEND_VERSION}-"
@@ -103,22 +121,29 @@ EOT
     # For service packing.
 
     # Iterate all services of the item.
-    SERVICES=($(echo "${RULE}" | jq -cr '(.services[])?'))
+    SERVICES=($(printf '%s' "${RULE}" | jq -cr '(.services[])?'))
     if [[ "${#SERVICES[@]}" -eq 0 ]]; then
         echo "[WARN] No services defined for backend '${BACKEND}', skipping..."
         continue
     fi
     for SERVICE in "${SERVICES[@]}"; do
-        SERVICE_UPPER="$(echo "${SERVICE}" | tr '[:lower:]' '[:upper:]')"
+        SERVICE_UPPER="$(printf '%s' "${SERVICE}" | tr '[:lower:]' '[:upper:]')"
         if [[ "${INPUT_TARGET}" != "${SERVICE}" ]]; then
             echo "[INFO] Skipping build service '${SERVICE}' for backend '${BACKEND}' as input target '${INPUT_TARGET}'..."
             continue
         fi
-        # Prepare environment variables for sourcing.
-        cp -f "${INPUT_TEMPDIR}/envs_shared" "${INPUT_TEMPDIR}/envs_dedicated"
-        {
-            echo "export SERVICE_VERSION=\${${SERVICE_UPPER}_VERSION}"
+        # Evaluate per-rule env in an isolated bash -eo pipefail subprocess (stdin, no temp files).
+        DEDICATED_ENV_SCRIPT="$(
             cat <<EOT
+set -eo pipefail
+unset ORIGINAL_BACKEND_VERSION BACKEND_VERSION BACKEND_VARIANT SERVICE_VERSION TAG TAG_X TAG_XY
+BACKEND_VARIANT=""
+${SHARED_ENV_EXPORTS}
+export ORIGINAL_BACKEND_VERSION="\${${BACKEND_UPPER}_VERSION:-}"
+IFS="." read -r BV_MAJOR BV_MINOR BV_PATCH BV_POST <<<"\${ORIGINAL_BACKEND_VERSION}"
+export BACKEND_VERSION="\${BV_MAJOR}.\${BV_MINOR}"
+${BACKEND_VARIANT_EXPORT}
+export SERVICE_VERSION="\${${SERVICE_UPPER}_VERSION:-}"
 IFS="." read -r SV_MAJOR SV_MINOR SV_PATCH SV_POST_RELEASE <<<"\${SERVICE_VERSION}"
 if [[ -z "\${SV_PATCH}" ]]; then
     SV_PATCH=0
@@ -127,34 +152,53 @@ export SERVICE_VERSION_MAJOR="\${SV_MAJOR}"
 export SERVICE_VERSION_MINOR="\${SV_MINOR}"
 export SERVICE_VERSION_PATCH="\${SV_PATCH}"
 export SERVICE_VERSION_POST_RELEASE="\${SV_POST_RELEASE}"
+export TAG="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION}"
+export TAG_X="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}"
+export TAG_XY="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}.\${SERVICE_VERSION_MINOR}"
+jq -cn \
+    --arg original_backend_version "\${ORIGINAL_BACKEND_VERSION}" \
+    --arg backend_version "\${BACKEND_VERSION}" \
+    --arg backend_variant "\${BACKEND_VARIANT}" \
+    --arg service_version "\${SERVICE_VERSION}" \
+    --arg tag "\${TAG}" \
+    --arg tag_x "\${TAG_X}" \
+    --arg tag_xy "\${TAG_XY}" \
+    '{
+        original_backend_version: \$original_backend_version,
+        backend_version: \$backend_version,
+        backend_variant: \$backend_variant,
+        service_version: \$service_version,
+        tag: \$tag,
+        tag_x: \$tag_x,
+        tag_xy: \$tag_xy
+    }'
 EOT
-            echo "export TAG=${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION}"
-            echo "export TAG_X=${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}"
-            echo "export TAG_XY=${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}.\${SERVICE_VERSION_MINOR}"
-        } >>"${INPUT_TEMPDIR}/envs_dedicated"
-        # Value from environment variable.
-        source "${INPUT_TEMPDIR}/envs_dedicated" &&
-            rm -f "${INPUT_TEMPDIR}/envs_dedicated"
-        TAG="$(echo "${TAG}" | tr '[:upper:]' '[:lower:]')"
-        if [[ -n "${INPUT_TAG}" ]] && [[ "${INPUT_TAG}" != "${TAG}"* ]]; then
+        )"
+        RESOLVED_ENV="$(printf '%s\n' "${DEDICATED_ENV_SCRIPT}" | bash -eo pipefail -s)"
+        ORIGINAL_BACKEND_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.original_backend_version')"
+        BACKEND_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.backend_version')"
+        BACKEND_VARIANT="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.backend_variant')"
+        SERVICE_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.service_version')"
+        TAG="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag' | tr '[:upper:]' '[:lower:]')"
+        if [[ -n "${INPUT_TAG:-}" ]] && [[ "${INPUT_TAG}" != "${TAG}"* ]]; then
             echo "[INFO] Skipping build tag '${TAG}${TAG_SUFFIX}' for backend '${BACKEND}' service '${SERVICE}' as input tag '${INPUT_TAG}'..."
             continue
         fi
-        TAG_X="$(echo "${TAG_X}" | tr '[:upper:]' '[:lower:]')"
-        TAG_XY="$(echo "${TAG_XY}" | tr '[:upper:]' '[:lower:]')"
+        TAG_X="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag_x' | tr '[:upper:]' '[:lower:]')"
+        TAG_XY="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag_xy' | tr '[:upper:]' '[:lower:]')"
         # Generate.
-        MANIFEST_JOBS="$(echo "${MANIFEST_JOBS}" | jq -cr \
+        MANIFEST_JOBS="$(printf '%s' "${MANIFEST_JOBS}" | jq -cr \
             --arg tag "${TAG}${TAG_SUFFIX}" \
             '{($tag): []} + .')"
         # Iterate all platforms of the item.
-        PLATFORMS=($(echo "${RULE}" | jq -cr '(.platforms[])?'))
+        PLATFORMS=($(printf '%s' "${RULE}" | jq -cr '(.platforms[])?'))
         if [[ "${#PLATFORMS[@]}" -eq 0 ]]; then
             PLATFORMS=("linux/amd64" "linux/arm64")
         fi
         for PLATFORM in "${PLATFORMS[@]}"; do
             IFS="/" read -r OS ARCH VARIANT <<<"${PLATFORM}"
             PLATFORM_TAG="${TAG}-${OS}-${ARCH}"
-            if [[ -n "${INPUT_TAG}" ]] && [[ "${PLATFORM_TAG}" != "${INPUT_TAG}"* ]]; then
+            if [[ -n "${INPUT_TAG:-}" ]] && [[ "${PLATFORM_TAG}" != "${INPUT_TAG}"* ]]; then
                 echo "[INFO] Skipping build tag '${PLATFORM_TAG}' for backend '${BACKEND}' service '${SERVICE}' as input tag '${INPUT_TAG}'..."
                 continue
             fi
@@ -168,11 +212,11 @@ EOT
                 RUNNER="${RUNNER}-${INPUT_RUNNER_PROFILE}"
             fi
             # Generate.
-            MANIFEST_JOBS="$(echo "${MANIFEST_JOBS}" | jq -cr \
+            MANIFEST_JOBS="$(printf '%s' "${MANIFEST_JOBS}" | jq -cr \
                 --arg tag "${TAG}${TAG_SUFFIX}" \
                 --arg platform_tag "${PLATFORM_TAG}" \
                 '.[$tag] += [$platform_tag]')"
-            BUILD_JOBS="$(echo "${BUILD_JOBS}" | jq -cr \
+            BUILD_JOBS="$(printf '%s' "${BUILD_JOBS}" | jq -cr \
                 --arg backend "${BACKEND}" \
                 --arg backend_version "${BACKEND_VERSION}" \
                 --arg backend_variant "${BACKEND_VARIANT}" \
@@ -181,6 +225,7 @@ EOT
                 --arg platform "${PLATFORM}" \
                 --arg platform_tag "${PLATFORM_TAG}" \
                 --arg tag "${TAG}${TAG_SUFFIX}" \
+                --arg flavor "${FLAVOR}" \
                 --argjson args "${ARGS}" \
                 --arg runner "${RUNNER}" \
                 --argjson platform_tag_cache "[\"${PLATFORM_TAG}\",\"${PLATFORM_TAG_XY}\",\"${PLATFORM_TAG_X}\"]" \
@@ -194,6 +239,7 @@ EOT
                     platform: $platform,
                     platform_tag: $platform_tag,
                     tag: $tag,
+                    flavor: $flavor,
                     args: $args,
                     runner: $runner,
                     platform_tag_cache: $platform_tag_cache,
@@ -223,6 +269,7 @@ echo "build_jobs="
 #    "platform": "linux/arm64",
 #    "platform_tag": "cuda12.6-vllm0.9.2-linux-arm64",
 #    "tag": "cuda12.6-vllm0.9.2",
+#    "flavor": "",
 #    "args": [
 #      "CUDA_VERSION=12.6.3"
 #    ],
@@ -244,6 +291,7 @@ echo "build_jobs="
 #    "platform": "linux/amd64",
 #    "platform_tag": "cuda12.6-vllm0.9.2-linux-amd64",
 #    "tag": "cuda12.6-vllm0.9.2",
+#    "flavor": "",
 #    "args": [
 #      "CUDA_VERSION=12.6.3"
 #    ],

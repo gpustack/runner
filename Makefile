@@ -112,6 +112,7 @@ package:
 		JOB_BACKEND=$$(echo "$${BUILD_JOB}" | jq -r '.backend'); \
 		JOB_PLATFORM=$$(echo "$${BUILD_JOB}" | jq -r '.platform'); \
 		JOB_TARGET=$$(echo "$${BUILD_JOB}" | jq -r '.service'); \
+		JOB_FLAVOR=$$(echo "$${BUILD_JOB}" | jq -r '.flavor // ""'); \
 		JOB_TAG=$(PACKAGE_NAMESPACE)/$(PACKAGE_REPOSITORY):$$(echo "$${BUILD_JOB}" | jq -r '.platform_tag'); \
 		JOB_ARGS=($$(echo "$${BUILD_JOB}" | jq -r '.args | map("--build-arg " + .) | join(" ")')); \
 		JOB_PLATFORM_CACHE=$$(echo "$${BUILD_JOB}" | jq -r '.platform_tag_cache | join(" ")'); \
@@ -129,7 +130,7 @@ package:
 		if [[ "$(PACKAGE_PUSH)" == "true" ]]; then \
 			JOB_EXTRA_ARGS+=("--push"); \
 		fi; \
-		JOB_DOCKERFILE=$$("$(SRCDIR)/pack/resolve_dockerfile.sh" "$(SRCDIR)/pack" "$${JOB_BACKEND}" "$${JOB_TARGET}" "$(PACKAGE_POST_OPERATION)"); \
+		JOB_DOCKERFILE=$$("$(SRCDIR)/pack/resolve_dockerfile.sh" "$(SRCDIR)/pack" "$${JOB_BACKEND}" "$${JOB_TARGET}" "$(PACKAGE_POST_OPERATION)" "$${JOB_FLAVOR:-}"); \
 		JOB_LOCATION=$$(dirname "$${JOB_DOCKERFILE}"); \
 		echo "[INFO] Building '$${JOB_TAG}' for target '$${JOB_TARGET}' on platform '$${JOB_PLATFORM}' using backend '$${JOB_BACKEND}'"; \
 		set -x; \

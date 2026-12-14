@@ -15,68 +15,78 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = REPO_ROOT / "pack"
 
 MATRIX_YAML = PACK_DIR / "matrix.yaml"
 
-_YAML_LIST_ITEM_RE = re.compile(r"^\s*-\s*\"?([A-Za-z0-9][A-Za-z0-9_.-]*)\"?\s*$")
-_YAML_KEY_RE = re.compile(r"^(\s*)([A-Za-z0-9_-]+):\s*$")
-_RULE_BACKEND_RE = re.compile(r"^\s*-\s+backend:\s*\"?([A-Za-z0-9_-]+)\"?\s*$")
+
+def _dockerfile_service(path: Path) -> str:
+    """Extract `<service>` from `Dockerfile.<service>[.<flavor>]`."""
+    parts = path.name.split(".", 2)
+    if len(parts) < 2 or parts[0] != "Dockerfile" or not parts[1]:
+        msg = f"unexpected Dockerfile name: {path.name}"
+        raise ValueError(msg)
+    return parts[1]
 
 
-def _yaml_list_items(lines: list[str], start: int) -> list[str]:
-    """Collect the `- item` entries of the YAML block sequence starting at `start`."""
-    items: list[str] = []
-    for line in lines[start:]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        m = _YAML_LIST_ITEM_RE.match(line)
-        if not m:
-            break
-        items.append(m.group(1))
-    return items
+FLAVOR_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
-def _matrix_build_pairs() -> set[tuple[str, str]]:
-    """Every (backend, service) pair pack/matrix.yaml expands into.
+def _dockerfile_flavor(path: Path) -> str:
+    """Extract and validate optional `<flavor>` from `Dockerfile.<service>[.<flavor>]`."""
+    parts = path.name.split(".", 2)
+    if len(parts) < 3:
+        return ""
+    flavor = parts[2]
+    if not FLAVOR_RE.fullmatch(flavor):
+        msg = f"invalid Dockerfile flavor in {path.name}: {flavor!r}"
+        raise ValueError(msg)
+    return flavor
+
+
+def _matrix_build_targets() -> set[tuple[str, str, str]]:
+    """Every (backend, service, flavor) tuple pack/matrix.yaml expands into.
 
     matrix.yaml is where a service actually enters the build -- expand_matrix.sh
-    derives `matrix.backend` and `matrix.service` from `rules[]` -- so a target
-    absent from here is one no build can ever reach.
+    derives `matrix.backend`, `matrix.service`, and `matrix.flavor` from
+    `rules[]` -- so a target absent from here is one no build can ever reach.
     """
-    lines = MATRIX_YAML.read_text(encoding="utf-8").splitlines()
-    pairs: set[tuple[str, str]] = set()
-    backend: str | None = None
-    for i, line in enumerate(lines):
-        m = _RULE_BACKEND_RE.match(line)
-        if m:
-            backend = m.group(1)
+    data = yaml.safe_load(MATRIX_YAML.read_text(encoding="utf-8")) or {}
+    targets: set[tuple[str, str, str]] = set()
+    for rule in data.get("rules") or []:
+        backend = rule.get("backend")
+        flavor = rule.get("flavor") or ""
+        if not backend:
             continue
-        km = _YAML_KEY_RE.match(line)
-        if backend and km and km.group(2) == "services":
-            pairs.update((backend, s) for s in _yaml_list_items(lines, i + 1))
-    if not pairs:
+        for service in rule.get("services") or []:
+            targets.add((backend, service, flavor))
+    if not targets:
         errmsg = (
             f"no (backend, service) pairs found in {MATRIX_YAML} -- the matrix "
             f"layout changed, and every test in this file would otherwise "
             f"silently cover nothing"
         )
         raise RuntimeError(errmsg)
-    return pairs
+    return targets
 
 
-def _resolve_dockerfile(backend: str, service: str) -> Path:
+def _resolve_dockerfile(backend: str, service: str, flavor: str = "") -> Path:
     """Ask the build selector which Dockerfile supplies this target."""
+    command = [
+        "bash",
+        str(PACK_DIR / "resolve_dockerfile.sh"),
+        str(PACK_DIR),
+        backend,
+        service,
+        "",
+    ]
+    if flavor:
+        command.append(flavor)
     result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
-            "bash",
-            str(PACK_DIR / "resolve_dockerfile.sh"),
-            str(PACK_DIR),
-            backend,
-            service,
-        ],
+        command,
         capture_output=True,
         text=True,
         check=True,
@@ -85,8 +95,8 @@ def _resolve_dockerfile(backend: str, service: str) -> Path:
 
 
 BUILD_TARGETS = sorted(
-    (_resolve_dockerfile(backend, service), service)
-    for backend, service in _matrix_build_pairs()
+    (_resolve_dockerfile(backend, service, flavor), service, flavor)
+    for backend, service, flavor in _matrix_build_targets()
 )
 ACTIVE_DOCKERFILES = sorted(PACK_DIR.glob("*/Dockerfile.*"))
 HISTORICAL_PROBE_RECIPES = sorted(
@@ -131,14 +141,52 @@ def test_discovery_found_build_targets():
     assert BUILD_TARGETS, f"no build targets resolved from {MATRIX_YAML}"
     assert ACTIVE_DOCKERFILES, "no active service recipes found"
     assert HISTORICAL_PROBE_RECIPES, "no historical probe callers found"
-    for path, service in BUILD_TARGETS:
+    for path, service, flavor in BUILD_TARGETS:
         assert path in ACTIVE_DOCKERFILES
-        assert path.name == f"Dockerfile.{service}"
+        expected_name = (
+            f"Dockerfile.{service}.{flavor}" if flavor else f"Dockerfile.{service}"
+        )
+        assert path.name == expected_name
+        assert _dockerfile_service(path) == service
 
 
 @pytest.mark.parametrize("path", ACTIVE_DOCKERFILES, ids=_rel)
 def test_active_recipe_outputs_service_without_instrumentation(path):
-    _assert_runtime_recipe(path.read_text(encoding="utf-8"), path.suffix[1:])
+    _dockerfile_flavor(path)
+    _assert_runtime_recipe(path.read_text(encoding="utf-8"), _dockerfile_service(path))
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    ["Dockerfile.vllm.", "Dockerfile.vllm.a.b", "Dockerfile.vllm.OpenEuler"],
+)
+def test_dockerfile_flavor_rejects_malformed_suffix(bad_name):
+    with pytest.raises(ValueError, match="invalid Dockerfile flavor"):
+        _dockerfile_flavor(PACK_DIR / "cann" / bad_name)
+
+
+@pytest.mark.parametrize(
+    "filename,expected_service,expected_flavor",
+    [
+        ("Dockerfile.vllm", "vllm", ""),
+        ("Dockerfile.vllm.openeuler", "vllm", "openeuler"),
+        ("Dockerfile.sglang.openeuler", "sglang", "openeuler"),
+    ],
+)
+def test_flavored_dockerfile_name_extracts_service_target(
+    filename,
+    expected_service,
+    expected_flavor,
+):
+    path = PACK_DIR / "cann" / filename
+    assert _dockerfile_service(path) == expected_service
+    assert _dockerfile_flavor(path) == expected_flavor
+    recipe = f'FROM runtime AS {expected_service}\nENTRYPOINT ["tini", "--"]\n'
+    _assert_runtime_recipe(recipe, _dockerfile_service(path))
+    if expected_flavor:
+        wrong_stage = f'FROM runtime AS {expected_flavor}\nENTRYPOINT ["tini", "--"]\n'
+        with pytest.raises(AssertionError, match="service target"):
+            _assert_runtime_recipe(wrong_stage, _dockerfile_service(path))
 
 
 @pytest.mark.parametrize(
@@ -183,8 +231,13 @@ def test_workflow_supplies_the_selected_recipe_build_contexts(
     path,
 ):
     steps = {step["name"]: step for step in pack_workflow["jobs"]["build"]["steps"]}
+    assert (
+        steps["Get Metadata"]["env"]["INPUT_DOCKERFILE_FLAVOR"]
+        == "${{ matrix.flavor }}"
+    )
     historical = ".post_operation" in path.parts
     operation = path.parent.parent.name if historical else ""
+    flavor = "" if historical else _dockerfile_flavor(path)
     script = steps["Get Metadata"]["run"]
     for expression, value in (
         ("github.workspace", str(REPO_ROOT)),
@@ -204,6 +257,7 @@ def test_workflow_supplies_the_selected_recipe_build_contexts(
             "INPUT_REPOSITORY": "runner",
             "INPUT_CACHE_REPOSITORY": "runner-cache",
             "INPUT_POST_OPERATION": operation,
+            "INPUT_DOCKERFILE_FLAVOR": flavor,
             "INPUT_WITH_CACHE": "false",
             "INPUT_PLATFORM_TAG": "fixture-linux-amd64",
             "INPUT_PLATFORM_TAG_CACHE": "",
@@ -238,6 +292,60 @@ def test_workflow_supplies_the_selected_recipe_build_contexts(
         )
         assert result.returncode == 0, result.stderr
         assert not legacy_output.exists()
+
+
+def test_workflow_metadata_step_resolves_flavored_recipe(tmp_path, pack_workflow):
+    steps = {step["name"]: step for step in pack_workflow["jobs"]["build"]["steps"]}
+    assert (
+        steps["Get Metadata"]["env"]["INPUT_DOCKERFILE_FLAVOR"]
+        == "${{ matrix.flavor }}"
+    )
+    pack = tmp_path / "pack"
+    (pack / "cann").mkdir(parents=True)
+    shutil.copy(PACK_DIR / "resolve_dockerfile.sh", pack / "resolve_dockerfile.sh")
+    (pack / "cann/Dockerfile.vllm").write_text(
+        'FROM ubuntu AS vllm\nENTRYPOINT ["tini", "--"]\n',
+        encoding="utf-8",
+    )
+    flavored = pack / "cann/Dockerfile.vllm.openeuler"
+    flavored.write_text(
+        'FROM openeuler AS vllm\nENTRYPOINT ["tini", "--"]\n',
+        encoding="utf-8",
+    )
+    script = steps["Get Metadata"]["run"]
+    for expression, value in (
+        ("github.workspace", str(tmp_path)),
+        ("matrix.backend", "cann"),
+        ("matrix.service", "vllm"),
+    ):
+        script = script.replace("${{ " + expression + " }}", value)
+    assert "${{" not in script
+    output = tmp_path / "output"
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-c", script],  # noqa: S607
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "INPUT_NAMESPACE": "gpustack",
+            "INPUT_REPOSITORY": "runner",
+            "INPUT_CACHE_REPOSITORY": "runner-cache",
+            "INPUT_POST_OPERATION": "",
+            "INPUT_DOCKERFILE_FLAVOR": "openeuler",
+            "INPUT_WITH_CACHE": "false",
+            "INPUT_PLATFORM_TAG": "cann9.3-950-vllm0.34.0-linux-amd64",
+            "INPUT_PLATFORM_TAG_CACHE": "",
+            "INPUT_ARGS": "CANN_ARCHS=950",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    exported = output.read_text(encoding="utf-8")
+    assert f"docker_file={flavored}\n" in exported
+    assert f"docker_context={flavored.parent}\n" in exported
 
 
 def test_workflow_collects_final_package_digest_on_native_build_job(pack_workflow):

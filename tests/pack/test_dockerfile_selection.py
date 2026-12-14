@@ -39,20 +39,36 @@ def _rule_args(rule: dict) -> dict[str, str]:
     return dict(arg.split("=", 1) for arg in rule.get("args") or [])
 
 
-MATRIX_PAIRS = sorted(
+MATRIX_TARGETS = sorted(
     {
-        (rule["backend"], service)
+        (rule["backend"], service, rule.get("flavor") or "")
         for rule in _matrix_rules()
         for service in rule.get("services") or []
     },
+)
+MATRIX_PAIRS = sorted(
+    {(backend, service) for backend, service, _ in MATRIX_TARGETS},
 )
 MATRIX_BACKENDS = sorted({backend for backend, _ in MATRIX_PAIRS})
 MATRIX_SERVICES = sorted({service for _, service in MATRIX_PAIRS})
 
 
-def _resolve(pack: Path, backend="cuda", service="vllm", operation=""):
+def _resolve(
+    pack: Path,
+    backend="cuda",
+    service="vllm",
+    operation: str | None = "",
+    flavor: str | None = None,
+):
+    command = ["bash", str(RESOLVER), str(pack), backend, service]
+    if operation is not None:
+        command.append(operation)
+        if flavor is not None:
+            command.append(flavor)
+    elif flavor is not None:
+        command.extend(["", flavor])
     return subprocess.run(  # noqa: S603
-        ["bash", str(RESOLVER), str(pack), backend, service, operation],  # noqa: S607
+        command,
         capture_output=True,
         text=True,
         check=False,
@@ -90,12 +106,15 @@ def test_active_selection_rejects_combined_recipe(tmp_path, backend):
     assert str(tmp_path / backend / "Dockerfile.vllm") in result.stderr
 
 
-@pytest.mark.parametrize("backend, service", MATRIX_PAIRS)
-def test_repository_active_recipes_are_service_specific(backend, service):
-    result = _resolve(PACK_DIR, backend=backend, service=service)
+@pytest.mark.parametrize("backend, service, flavor", MATRIX_TARGETS)
+def test_repository_active_recipes_are_service_specific(backend, service, flavor):
+    result = _resolve(PACK_DIR, backend=backend, service=service, flavor=flavor)
 
+    expected_name = (
+        f"Dockerfile.{service}.{flavor}" if flavor else f"Dockerfile.{service}"
+    )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(PACK_DIR / backend / f"Dockerfile.{service}")
+    assert result.stdout.strip() == str(PACK_DIR / backend / expected_name)
     assert not (PACK_DIR / backend / "Dockerfile").exists()
 
 
@@ -128,7 +147,104 @@ def test_missing_selected_recipe_fails_without_using_another_context(
     assert "vllm" in result.stderr
 
 
-def _expand(pack: Path, tmp_path: Path, service="vllm", backend="all", operation=""):
+@pytest.mark.parametrize(
+    "operation,flavor",
+    [(None, None), ("", None), ("", "")],
+)
+def test_resolve_preserves_3_arg_and_4_arg_behavior(tmp_path, operation, flavor):
+    expected = _dockerfile(tmp_path, "cuda/Dockerfile.vllm")
+
+    result = _resolve(tmp_path, operation=operation, flavor=flavor)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(expected)
+
+
+@pytest.mark.parametrize("operation", ["", "repair"])
+def test_flavored_recipe_resolves_for_active_and_post_operation(tmp_path, operation):
+    context = tmp_path / ".post_operation" / operation if operation else tmp_path
+    expected = _dockerfile(context, "cann/Dockerfile.vllm.openeuler")
+    _dockerfile(context, "cann/Dockerfile.vllm")
+    _dockerfile(context, "cann/Dockerfile")
+
+    result = _resolve(
+        tmp_path,
+        backend="cann",
+        service="vllm",
+        operation=operation,
+        flavor="openeuler",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(expected)
+
+
+@pytest.mark.parametrize("operation", ["", "repair"])
+def test_missing_flavored_recipe_fails_closed_without_fallback(tmp_path, operation):
+    context = tmp_path / ".post_operation" / operation if operation else tmp_path
+    _dockerfile(context, "cann/Dockerfile.vllm")
+    _dockerfile(context, "cann/Dockerfile")
+
+    result = _resolve(
+        tmp_path,
+        backend="cann",
+        service="vllm",
+        operation=operation,
+        flavor="openeuler",
+    )
+
+    assert result.returncode != 0
+    assert not result.stdout
+    assert "Dockerfile not found" in result.stderr
+    assert str(context / "cann/Dockerfile.vllm.openeuler") in result.stderr
+
+
+@pytest.mark.parametrize(
+    "flavor",
+    [
+        "../etc",
+        "a/b",
+        "/openeuler",
+        ".hidden",
+        "openeuler.extra",
+        "-bad",
+        "_bad",
+        "OpenEuler",
+        "open euler",
+        "openeuler\nfoo",
+        "openeulér",
+    ],
+)
+def test_invalid_flavor_is_rejected_fail_closed(tmp_path, flavor):
+    _dockerfile(tmp_path, "cann/Dockerfile.vllm")
+    # Place decoy targets on disk so removing regex validation would resolve them
+    # (including case-insensitive filesystems such as macOS APFS).
+    _dockerfile(tmp_path, "cann/Dockerfile.vllm.openeuler")
+    _dockerfile(tmp_path, "cann/Dockerfile.vllm.openeuler.extra")
+    _dockerfile(tmp_path, "cann/Dockerfile.vllm.a/b")
+    _dockerfile(tmp_path, "cann/Dockerfile.vllm.openeulér")
+
+    result = subprocess.run(  # noqa: S603
+        ["bash", str(RESOLVER), str(tmp_path), "cann", "vllm", "", flavor],  # noqa: S607
+        env={**os.environ, "LC_ALL": "en_US.UTF-8"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert not result.stdout
+    assert "Invalid Dockerfile flavor" in result.stderr
+
+
+def _expand(
+    pack: Path,
+    tmp_path: Path,
+    service="vllm",
+    backend="all",
+    operation="",
+    args="",
+):
     output = tmp_path / "output"
     result = subprocess.run(  # noqa: S603
         ["bash", str(EXPAND_MATRIX)],  # noqa: S607
@@ -139,7 +255,7 @@ def _expand(pack: Path, tmp_path: Path, service="vllm", backend="all", operation
             "INPUT_TARGET": service,
             "INPUT_BACKEND": backend,
             "INPUT_POST_OPERATION": operation,
-            "INPUT_ARGS": "",
+            "INPUT_ARGS": args,
             "INPUT_TAG": "",
             "INPUT_FOR_RELEASE": "true",
             "INPUT_RUNNER_PROFILE": "normal",
@@ -250,6 +366,302 @@ def test_explicit_historical_operation_uses_its_matrix_and_defaults(tmp_path):
     }
 
 
+def test_multi_flavor_rules_resolve_per_rule_defaults_without_env_leakage(tmp_path):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cann",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": ["CANN_ARCHS=a3"],
+            },
+            {
+                "backend": "cann",
+                "flavor": "openeuler",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64", "linux/arm64"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm",
+        "ARG CANN_VERSION=9.3.0\n"
+        "ARG CANN_ARCHS=910b\n"
+        "ARG VLLM_VERSION=0.34.0\n"
+        "ARG RULE1_ONLY=leaked\n",
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm.openeuler",
+        "ARG CANN_VERSION=9.3.0\n"
+        "ARG CANN_ARCHS=950\n"
+        "ARG VLLM_VERSION=0.34.0${RULE1_ONLY}\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="cann", service="vllm")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = {
+        (job["backend_variant"], job["platform"]): job for job in output["build_jobs"]
+    }
+    assert set(jobs) == {
+        ("a3", "linux/amd64"),
+        ("950", "linux/amd64"),
+        ("950", "linux/arm64"),
+    }
+    a3_job = jobs[("a3", "linux/amd64")]
+    assert a3_job["flavor"] == ""
+    assert a3_job["tag"] == "cann9.3-a3-vllm0.34.0"
+    assert a3_job["service_version"] == "0.34.0"
+    for platform in ("linux/amd64", "linux/arm64"):
+        oe_job = jobs[("950", platform)]
+        assert oe_job["flavor"] == "openeuler"
+        assert oe_job["tag"] == "cann9.3-950-vllm0.34.0"
+        assert oe_job["service_version"] == "0.34.0"
+    for job in output["build_jobs"]:
+        assert "/" not in job["flavor"]
+        assert str(tmp_path) not in job["flavor"]
+
+
+def test_input_args_applied_cleanly_across_multiple_rules(tmp_path):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cann",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": ["CANN_ARCHS=a3"],
+            },
+            {
+                "backend": "cann",
+                "flavor": "openeuler",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "cuda",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": ["CUDA_VERSION=13.0.3"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm",
+        "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=910b\nARG VLLM_VERSION=0.34.0\n",
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm.openeuler",
+        "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=950\nARG VLLM_VERSION=0.34.0\n",
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        "ARG CUDA_VERSION=13.0.3\nARG VLLM_VERSION=0.34.0\n",
+    )
+
+    result, output = _expand(
+        pack,
+        tmp_path,
+        backend="all",
+        service="vllm",
+        args="EXTRA_ONE=1 EXTRA_TWO=2",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = output["build_jobs"]
+    assert len(jobs) == 3
+    for job in jobs:
+        assert "EXTRA_ONE=1" in job["args"]
+        assert "EXTRA_TWO=2" in job["args"]
+        assert not any(arg.startswith("[") for arg in job["args"])
+
+
+@pytest.mark.parametrize(
+    "bad_flavor",
+    ["../evil", "missing", "", "\n", "openeuler\n", 123, True],
+)
+def test_matrix_expansion_rejects_invalid_or_missing_flavor(tmp_path, bad_flavor):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cann",
+                "flavor": bad_flavor,
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm",
+        "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=950\nARG VLLM_VERSION=0.34.0\n",
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm.openeuler",
+        "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=950\nARG VLLM_VERSION=0.34.0\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="cann", service="vllm")
+
+    assert result.returncode != 0
+    assert not output
+    assert not (tmp_path / "envs_shared").exists()
+    assert not (tmp_path / "envs_dedicated").exists()
+
+
+def test_matrix_expansion_handles_quoted_args_and_leaves_no_temp_env_files(tmp_path):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cuda",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        'ARG DESC="foo (bar)"\n'
+        'ARG EXTRA_FLAGS="-O2 -Wall"\n'
+        "ARG CUDA_VERSION=13.0.3\n"
+        "ARG VLLM_VERSION=0.34.0\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="cuda", service="vllm")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(output["build_jobs"]) == 1
+    job = output["build_jobs"][0]
+    assert job["original_backend_version"] == "13.0.3"
+    assert job["backend_version"] == "13.0"
+    assert job["service_version"] == "0.34.0"
+    assert job["tag"] == "cuda13.0-vllm0.34.0"
+    assert not (tmp_path / "envs_shared").exists()
+    assert not (tmp_path / "envs_dedicated").exists()
+
+
+@pytest.mark.parametrize("bad_arg", ["BAD-KEY=1", "NOT_AN_ASSIGNMENT"])
+def test_matrix_expansion_fails_closed_on_malformed_arg(tmp_path, bad_arg):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cuda",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [bad_arg],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        "ARG CUDA_VERSION=13.0.3\nARG VLLM_VERSION=0.34.0\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="cuda", service="vllm")
+
+    assert result.returncode != 0
+    assert not output
+    assert not (tmp_path / "envs_shared").exists()
+    assert not (tmp_path / "envs_dedicated").exists()
+
+
+def test_flavored_expansion_freezes_deterministically_across_workspaces(tmp_path):
+    rules = [
+        {
+            "backend": "cann",
+            "services": ["vllm"],
+            "platforms": ["linux/amd64"],
+            "args": ["CANN_ARCHS=a3"],
+        },
+        {
+            "backend": "cann",
+            "flavor": "openeuler",
+            "services": ["vllm"],
+            "platforms": ["linux/amd64", "linux/arm64"],
+            "args": ["CANN_ARCHS=950"],
+        },
+    ]
+    contexts: list[Path] = []
+    for name in ("runner_a", "runner_b"):
+        ws = tmp_path / name
+        pack = ws / "pack"
+        _matrix(pack, rules)
+        _dockerfile(
+            pack,
+            "cann/Dockerfile.vllm",
+            "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=910b\nARG VLLM_VERSION=0.34.0\n",
+        )
+        _dockerfile(
+            pack,
+            "cann/Dockerfile.vllm.openeuler",
+            "ARG CANN_VERSION=9.3.0\nARG CANN_ARCHS=950\nARG VLLM_VERSION=0.34.0\n",
+        )
+        result, expanded = _expand(pack, ws, backend="cann", service="vllm")
+        assert result.returncode == 0, result.stdout + result.stderr
+        matrix_path = ws / "matrix.json"
+        matrix_path.write_text(
+            json.dumps(
+                {
+                    "repository": "gpustack/runner",
+                    "build_jobs": expanded["build_jobs"],
+                    "manifest_jobs": expanded["manifest_jobs"],
+                },
+            ),
+            encoding="utf-8",
+        )
+        context_path = ws / "context.json"
+        cmd = [
+            "python3",
+            str(PACK_DIR / "collect_dependencies.py"),
+            "freeze",
+            "--matrix",
+            str(matrix_path),
+            "--mapping",
+            str(PACK_DIR / "dependencies.json"),
+            "--workflow-run",
+            "42",
+            "--source-revision",
+            "a" * 40,
+            "--output",
+            str(context_path),
+        ]
+        if contexts:
+            cmd.extend(["--previous", str(contexts[0])])
+        freeze = subprocess.run(  # noqa: S603
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert freeze.returncode == 0, freeze.stderr
+        contexts.append(context_path)
+
+    first = json.loads(contexts[0].read_text(encoding="utf-8"))
+    second = json.loads(contexts[1].read_text(encoding="utf-8"))
+    assert first == second
+    assert {job["flavor"] for job in first["matrix"]["build_jobs"]} == {
+        "",
+        "openeuler",
+    }
+
+
 @pytest.mark.parametrize(
     "backend,service",
     [("musa", "vllm"), ("musa", "sglang"), ("cuda", "voxbox"), ("cann", "mindie")],
@@ -320,18 +732,32 @@ def test_engine_builds_keep_bundled_routers_independent_of_standalone_releases(
 
     jobs = output["build_jobs"]
     assert set(backends) <= {job["backend"] for job in jobs}
+    flavors_by_backend: dict[str, set[str]] = {}
+    for job in jobs:
+        if job["backend"] in backends:
+            flavors_by_backend.setdefault(job["backend"], set()).add(
+                job.get("flavor", ""),
+            )
     for backend in backends:
-        recipe = _resolve(PACK_DIR, backend=backend, service=service)
-        assert recipe.returncode == 0, recipe.stderr
-        dockerfile = Path(recipe.stdout.strip())
-        instructions = dockerfile.read_text(encoding="utf-8")
-        assert standalone_source not in instructions
-        if service == "vllm":
-            assert _dockerfile_arg_defaults(dockerfile)["VLLM_ROUTER_VERSION"]
-            assert instructions.count("vllm-router==${VLLM_ROUTER_VERSION}") == 1
-            assert "VLLM_LEGACY_ROUTER_VERSION" not in instructions
-        else:
-            assert standalone_version_arg not in _dockerfile_arg_defaults(dockerfile)
+        for flavor in sorted(flavors_by_backend[backend]):
+            recipe = _resolve(
+                PACK_DIR,
+                backend=backend,
+                service=service,
+                flavor=flavor,
+            )
+            assert recipe.returncode == 0, recipe.stderr
+            dockerfile = Path(recipe.stdout.strip())
+            instructions = dockerfile.read_text(encoding="utf-8")
+            assert standalone_source not in instructions
+            if service == "vllm":
+                assert _dockerfile_arg_defaults(dockerfile)["VLLM_ROUTER_VERSION"]
+                assert instructions.count("vllm-router==${VLLM_ROUTER_VERSION}") == 1
+                assert "VLLM_LEGACY_ROUTER_VERSION" not in instructions
+            else:
+                assert standalone_version_arg not in _dockerfile_arg_defaults(
+                    dockerfile,
+                )
 
 
 def test_rocm_vllm_matrix_expansion_matches_rules(tmp_path):
@@ -448,8 +874,12 @@ def test_build_entry_point_calls_shared_resolver(path):
 
 @pytest.mark.parametrize("entry_point", ["make", "workflow"])
 @pytest.mark.parametrize("operation", ["", "repair"])
-@pytest.mark.parametrize("recipe", ["Dockerfile.vllm", "Dockerfile", None])
-def test_build_entry_point_selection(tmp_path, entry_point, operation, recipe):
+@pytest.mark.parametrize("flavor", ["", "openeuler"])
+@pytest.mark.parametrize(
+    "recipe",
+    ["Dockerfile.vllm", "Dockerfile.vllm.openeuler", "Dockerfile", None],
+)
+def test_build_entry_point_selection(tmp_path, entry_point, operation, flavor, recipe):
     """Run the caller's selection code only; no build or Pack job is invoked."""
     pack = tmp_path / "pack"
     context = pack / ".post_operation" / operation if operation else pack
@@ -461,11 +891,13 @@ def test_build_entry_point_selection(tmp_path, entry_point, operation, recipe):
     env = {
         **os.environ,
         "INPUT_POST_OPERATION": operation,
+        "INPUT_DOCKERFILE_FLAVOR": flavor,
         "INPUT_WITH_CACHE": "false",
         "INPUT_ARGS": "",
         "GITHUB_OUTPUT": str(output),
         "JOB_BACKEND": "cuda",
         "JOB_TARGET": "vllm",
+        "JOB_FLAVOR": flavor,
     }
     if entry_point == "make":
         lines = (REPO_ROOT / "Makefile").read_text().splitlines()
@@ -483,17 +915,12 @@ def test_build_entry_point_selection(tmp_path, entry_point, operation, recipe):
         )
         command = ["make", "-f", str(makefile), "select"]
     else:
-        metadata = subprocess.run(  # noqa: S603
-            [  # noqa: S607
-                "yq",
-                "-r",
-                '.jobs.build.steps[] | select(.id == "metadata") | .run',
-                str(REPO_ROOT / ".github/workflows/pack.yml"),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        metadata_step = yaml.safe_load(
+            (REPO_ROOT / ".github/workflows/pack.yml").read_text(encoding="utf-8"),
+        )["jobs"]["build"]["steps"]
+        step = next(s for s in metadata_step if s.get("id") == "metadata")
+        assert step["env"]["INPUT_DOCKERFILE_FLAVOR"] == "${{ matrix.flavor }}"
+        metadata = step["run"]
         metadata = metadata.replace("${{ github.workspace }}", str(tmp_path))
         metadata = metadata.replace("${{ matrix.backend }}", "cuda")
         metadata = metadata.replace("${{ matrix.service }}", "vllm")
@@ -508,7 +935,17 @@ def test_build_entry_point_selection(tmp_path, entry_point, operation, recipe):
         check=False,
     )
     exported = output.read_text() if output.exists() else ""
-    if expected and (operation or recipe == "Dockerfile.vllm"):
+    should_succeed = expected is not None and (
+        (flavor == "openeuler" and recipe == "Dockerfile.vllm.openeuler")
+        or (
+            flavor == ""
+            and (
+                recipe == "Dockerfile.vllm"
+                or (bool(operation) and recipe == "Dockerfile")
+            )
+        )
+    )
+    if should_succeed:
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"docker_file={expected}\n" in exported
         assert f"docker_context={expected.parent}\n" in exported
@@ -516,6 +953,40 @@ def test_build_entry_point_selection(tmp_path, entry_point, operation, recipe):
         assert result.returncode != 0
         assert "Dockerfile not found" in result.stderr
         assert "docker_file=" not in exported
+
+
+@pytest.mark.parametrize(
+    "job_payload,expected_flavor",
+    [
+        ({"flavor": "openeuler"}, "openeuler"),
+        ({"flavor": ""}, ""),
+        ({}, ""),
+    ],
+)
+def test_makefile_extracts_job_flavor_from_build_job(
+    tmp_path,
+    job_payload,
+    expected_flavor,
+):
+    lines = (REPO_ROOT / "Makefile").read_text(encoding="utf-8").splitlines()
+    flavor_line = next(line for line in lines if "JOB_FLAVOR=" in line)
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(
+        "SHELL := /bin/bash\n.SILENT:\nextract:\n"
+        "\tset -e; \\\n"
+        f"{flavor_line}\n"
+        '\tprintf "%s" "$${JOB_FLAVOR}"\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(  # noqa: S603
+        ["make", "-f", str(makefile), "extract"],  # noqa: S607
+        env={**os.environ, "BUILD_JOB": json.dumps(job_payload)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected_flavor
 
 
 def _patch_preimage_block(patch_text: str) -> str:

@@ -220,6 +220,7 @@ jobs:
           INPUT_PLATFORM_TAG: ${{ matrix.platform_tag }}
           INPUT_PLATFORM_TAG_CACHE: ${{ join(matrix.platform_tag_cache, ' ') }}
           INPUT_ARGS: ${{ join(matrix.args, ' ') }}
+          INPUT_DOCKERFILE_FLAVOR: ${{ matrix.flavor }}
         run: |
           #!/usr/bin/env bash
 
@@ -257,7 +258,7 @@ jobs:
             echo "EOF"
 
             DOCKER_FILE="$("${{ github.workspace }}/pack/resolve_dockerfile.sh" \
-              "${{ github.workspace }}/pack" "${{ matrix.backend }}" "${{ matrix.service }}" "${INPUT_POST_OPERATION}")"
+              "${{ github.workspace }}/pack" "${{ matrix.backend }}" "${{ matrix.service }}" "${INPUT_POST_OPERATION}" "${INPUT_DOCKERFILE_FLAVOR:-}")"
             DOCKER_CONTEXT="$(dirname "${DOCKER_FILE}")"
             echo "docker_context=${DOCKER_CONTEXT}"
             echo "docker_file=${DOCKER_FILE}"
