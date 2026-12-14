@@ -21,6 +21,7 @@ rules:
       - "VLLM_MOONCAKE_VERSION=0.3.11.post1"
       - "VLLM_ROUTER_VERSION=0.1.17"
       - "VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a"
+      - "VLLM_OMNI_COMMIT=a8576ccb725c4e21cd13c3eb5f9a546b21149d2b"
 
   # Ascend CANN 9.2.1, vLLM 0.32.0 via vllm-ascend v0.32.0rc1 on openEuler 24.03.
   # LMCache disabled: LMCache-Ascend supports vLLM 0.23-0.30 on CANN only.
@@ -38,3 +39,4 @@ rules:
       - "VLLM_MOONCAKE_VERSION=0.3.14"
       - "VLLM_ROUTER_VERSION=0.1.17"
       - "VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a"
+      - "VLLM_OMNI_COMMIT=5917730a4b02aedb44d374173cdc1b10484ccd52"

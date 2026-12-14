@@ -38,7 +38,6 @@ rules:
       - "PYTHON_VERSION=3.12"
       - "VLLM_VERSION=0.34.0"
       - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler"
-      - "VLLM_OMNI_COMMIT="
       - "VLLM_LMCACHE_VERSION="
       - "VLLM_LMCACHE_ASCEND_VERSION="
   ## Ascend CANN 9.3.0, using CANN Kernel for A3.

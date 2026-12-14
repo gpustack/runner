@@ -13,6 +13,8 @@ ARG VLLM_ROUTER_VERSION=0.1.17
 ## host library is rebuilt from source on the 9.2 release line and verified
 ## against the image's libllm_datadist.so before finishing the build.
 ARG VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a
+## vLLM Omni release aligned to the target vLLM line (overridden per rule in matrix.yaml).
+ARG VLLM_OMNI_COMMIT=a8576ccb725c4e21cd13c3eb5f9a546b21149d2b
 
 FROM ${CANN_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -28,17 +30,31 @@ ENV LANG='en_US.UTF-8' \
     LC_ALL='en_US.UTF-8'
 
 RUN <<EOF
-    # Tools
+    # Tools & C Buildkit
     # Note: tini, aria2, git-lfs, and ifstat are absent from openEuler 24.03-LTS repos.
-    # Unused diagnostic tools (aria2, git-lfs, ifstat) are omitted; tini is installed below.
+    # Unused diagnostic tools (aria2, git-lfs, ifstat) are omitted; tini and static
+    # ffmpeg/ffprobe are installed below to avoid openEuler ffmpeg's X11/desktop tree.
+    # Disable source/debuginfo repos and install in one pass to avoid re-fetching metadata.
 
-    dnf install -y --setopt=install_weak_deps=False \
+    dnf install -y \
+        --disablerepo='*source*,*debuginfo*' \
+        --setopt=install_weak_deps=False \
+        --setopt=max_parallel_downloads=10 \
         ca-certificates gcc gcc-c++ binutils bash openssl \
-        curl wget git unzip xz tar patch which \
+        curl wget git unzip xz tar gzip patch which \
         tzdata glibc-all-langpacks glibc-locale-source \
         iproute iputils net-tools bind-utils pciutils ipmitool \
         rdma-core librdmacm-utils infiniband-diags \
-        procps-ng sysstat htop vim-minimal jq bc tree
+        procps-ng sysstat htop vim-minimal jq bc tree \
+        libjpeg-turbo-devel libpng-devel libtiff-devel libwebp-devel \
+        numactl numactl-devel jemalloc \
+        cmake make ninja-build pkgconf ccache
+
+    # Verify openEuler jemalloc path before runtime preload depends on it.
+    if [[ ! -f /usr/lib64/libjemalloc.so.2 ]]; then
+        echo "[ERROR]: Expected /usr/lib64/libjemalloc.so.2 not found after jemalloc install" >&2
+        exit 1
+    fi
 
     # Update locale (openEuler glibc-all-langpacks ships directory locales without locale-archive)
     if ! locale -a | grep -qiE '^en_US\.utf-?8$'; then
@@ -51,12 +67,22 @@ RUN <<EOF
         && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
         && echo "Asia/Shanghai" > /etc/timezone
 
-    # Install SHA-256-verified tini v0.19.0
+    # Install SHA-256-verified tini v0.19.0 and static ffmpeg/ffprobe (b6.1.1 / FFmpeg 7.0.2)
     case "${TARGETARCH}" in
-        amd64) TINI_SHA256="93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c" ;;
-        arm64) TINI_SHA256="07952557df20bfd2a95f9bef198b445e006171969499a1d361bd9e6f8e5e0e81" ;;
+        amd64)
+            TINI_SHA256="93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c"
+            FFMPEG_ARCH="x64"
+            FFMPEG_SHA256="bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa"
+            FFPROBE_SHA256="25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067"
+            ;;
+        arm64)
+            TINI_SHA256="07952557df20bfd2a95f9bef198b445e006171969499a1d361bd9e6f8e5e0e81"
+            FFMPEG_ARCH="arm64"
+            FFMPEG_SHA256="754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0"
+            FFPROBE_SHA256="2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8"
+            ;;
         *)
-            echo "[ERROR]: Unsupported TARGETARCH '${TARGETARCH}' for tini installation" >&2
+            echo "[ERROR]: Unsupported TARGETARCH '${TARGETARCH}' for static binary installation" >&2
             exit 1
             ;;
     esac
@@ -67,28 +93,21 @@ RUN <<EOF
     mv /tmp/tini /usr/bin/tini
     chmod 0755 /usr/bin/tini
 
-    # Cleanup
-    dnf clean all \
-        && rm -rf /var/cache/dnf \
-        && rm -rf /var/tmp/* \
-        && rm -rf /tmp/*
-EOF
+    curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
+        -o /tmp/ffmpeg.gz \
+        "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-${FFMPEG_ARCH}.gz"
+    printf '%s  %s\n' "${FFMPEG_SHA256}" /tmp/ffmpeg.gz | sha256sum -c -
+    gzip -dc /tmp/ffmpeg.gz > /usr/bin/ffmpeg
+    chmod 0755 /usr/bin/ffmpeg
 
-## Prepare C Buildkit
+    curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
+        -o /tmp/ffprobe.gz \
+        "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-linux-${FFMPEG_ARCH}.gz"
+    printf '%s  %s\n' "${FFPROBE_SHA256}" /tmp/ffprobe.gz | sha256sum -c -
+    gzip -dc /tmp/ffprobe.gz > /usr/bin/ffprobe
+    chmod 0755 /usr/bin/ffprobe
 
-RUN <<EOF
-    # C Buildkit
-
-    dnf install -y --setopt=install_weak_deps=False \
-        ffmpeg libjpeg-turbo-devel libpng-devel libtiff-devel libwebp-devel \
-        numactl numactl-devel jemalloc \
-        cmake make ninja-build pkgconf ccache
-
-    # Verify openEuler jemalloc path before runtime preload depends on it.
-    if [[ ! -f /usr/lib64/libjemalloc.so.2 ]]; then
-        echo "[ERROR]: Expected /usr/lib64/libjemalloc.so.2 not found after jemalloc install" >&2
-        exit 1
-    fi
+    ffmpeg -version && ffprobe -version
 
     # Cleanup
     dnf clean all \
@@ -173,6 +192,64 @@ ARG VLLM_TORCH_VERSION
 
 ENV VLLM_VERSION=${VLLM_VERSION} \
     VLLM_TORCH_VERSION=${VLLM_TORCH_VERSION}
+
+
+FROM vllm-build AS vllm-build-omni
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG TARGETPLATFORM
+ARG TARGETOS
+ARG TARGETARCH
+
+## Build Omni
+
+ARG CMAKE_MAX_JOBS
+ARG VLLM_OMNI_COMMIT
+
+RUN <<EOF
+    # Omni
+
+    rm -rf /workspace
+
+    if [[ -z "${VLLM_OMNI_COMMIT}" ]]; then
+        echo "Skipping vLLM Omni build for ${TARGETARCH}..."
+        exit 0
+    fi
+
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
+    source /usr/local/Ascend/nnal/atb/set_env.sh
+
+    CMAKE_MAX_JOBS="${CMAKE_MAX_JOBS}"
+    if [[ -z "${CMAKE_MAX_JOBS}" ]]; then
+        CMAKE_MAX_JOBS="$(( $(nproc) / 2 ))"
+    fi
+    if (( $(echo "${CMAKE_MAX_JOBS} < 4" | bc -l) )); then
+        CMAKE_MAX_JOBS="4"
+    fi
+    export MAX_JOBS="${CMAKE_MAX_JOBS}"
+    export COMPILE_CUSTOM_KERNELS=1
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${CANN_HOME}/ascend-toolkit/latest/$(uname -i)-linux/devlib"
+    export VLLM_TARGET_DEVICE="empty"
+    echo "Building vLLM Omni with the following environment variables:"
+    env
+
+    # Build
+    git -C /tmp clone --recursive --shallow-submodules \
+        https://github.com/vllm-project/vllm-omni vllm_omni \
+        && pushd /tmp/vllm_omni \
+        && git checkout ${VLLM_OMNI_COMMIT} \
+        && git submodule update --init --recursive
+    pushd /tmp/vllm_omni \
+        && sed -i "/\"fa3-fwd.*\"/d" /tmp/vllm_omni/pyproject.toml \
+        && uv pip install pyyaml \
+        && python -v -m build --no-isolation --wheel \
+        && tree -hs /tmp/vllm_omni/dist \
+        && mv /tmp/vllm_omni/dist /workspace
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
 
 
 FROM vllm-build AS vllm-build-hixl
@@ -373,8 +450,36 @@ RUN <<EOF
         && rm -rf /tmp/*
 EOF
 
+## Install Omni
+
+RUN --mount=type=bind,from=vllm-build-omni,source=/,target=/omni,rw <<EOF
+    # Omni
+
+    if [[ ! -d /omni/workspace ]]; then
+        echo "Skipping vLLM Omni installation for ${TARGETARCH}..."
+        exit 0
+    fi
+
+    # Install
+    uv pip install --no-build-isolation \
+        /omni/workspace/*.whl
+
+    # Dependencies
+    cat <<EOT >/tmp/requirements.txt
+onnxruntime-cann
+sox
+EOT
+    uv pip install \
+        -r /tmp/requirements.txt
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
 ## Postprocess
 
+ARG VLLM_OMNI_COMMIT
 ARG VLLM_LMCACHE_VERSION
 
 RUN <<EOF
@@ -403,6 +508,9 @@ EOT
 
     # Review
     PKGS="--package vllm --package vllm-ascend --package torch --package torch-npu --package triton-ascend --package ray"
+    if [[ -n "${VLLM_OMNI_COMMIT}" ]]; then
+        PKGS="${PKGS} --package vllm-omni"
+    fi
     if [[ -n "${VLLM_LMCACHE_VERSION}" ]]; then
         PKGS="${PKGS} --package lmcache --package lmcache-ascend"
     fi
@@ -443,6 +551,24 @@ RUN --mount=type=bind,target=/workspace,rw <<EOF
         patch --batch --fuzz=0 -p1 < "$f"
     done
     popd
+
+    if pip show vllm_omni > /dev/null 2>&1; then
+        omni_patch_dir="/workspace/patches/vllm_omni/${VLLM_VERSION}"
+        if [[ ! -d "${omni_patch_dir}" ]]; then
+            echo "[ERROR]: Missing vLLM Omni patch directory: ${omni_patch_dir}" >&2
+            exit 1
+        fi
+        omni_patches=("${omni_patch_dir}"/*.patch)
+        if [[ "${#omni_patches[@]}" -eq 0 ]]; then
+            echo "[ERROR]: No vLLM Omni patches found in ${omni_patch_dir}" >&2
+            exit 1
+        fi
+        pushd "$(pip show vllm_omni | grep Location: | cut -d" " -f 2)"
+        for f in "${omni_patches[@]}"; do
+            patch --batch --fuzz=0 -p1 < "$f"
+        done
+        popd
+    fi
 EOF
 
 ## Dependencies

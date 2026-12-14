@@ -1051,11 +1051,11 @@ def test_cann_vllm_os_policy_rejects_mismatched_950_and_non_950_rules(
     "old_line, new_line",
     [
         (
-            "ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723",
+            "ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846",
             "ARG VLLM_OMNI_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         ),
         (
-            "ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723",
+            "ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846",
             "",
         ),
         (
