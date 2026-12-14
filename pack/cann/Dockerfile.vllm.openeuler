@@ -51,8 +51,11 @@ RUN <<EOF
         rdma-core librdmacm-utils infiniband-diags \
         procps-ng sysstat htop vim-minimal jq bc tree
 
-    # Update locale
-    localedef -i en_US -c -f UTF-8 en_US.UTF-8
+    # Update locale (openEuler glibc-all-langpacks ships directory locales without locale-archive)
+    if ! locale -a | grep -qiE '^en_US\.utf-?8$'; then
+        localedef --no-archive -i en_US -c -f UTF-8 /usr/lib/locale/en_US.utf8
+    fi
+    locale -a | grep -qiE '^en_US\.utf-?8$'
 
     # Update timezone
     rm -f /etc/localtime \

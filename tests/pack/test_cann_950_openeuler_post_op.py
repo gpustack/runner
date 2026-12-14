@@ -465,6 +465,22 @@ def test_post_op_dockerfile_static_invariants(tmp_path):
     assert not list(output_dir.iterdir())
 
 
+def test_openeuler_dockerfiles_avoid_archive_mode_localedef():
+    for dockerfile_path in (
+        PACK_DIR / "cann/Dockerfile.vllm.openeuler",
+        POST_OP_DIR / "cann/Dockerfile.vllm",
+    ):
+        text = dockerfile_path.read_text(encoding="utf-8")
+        assert "localedef -i en_US" not in text, (
+            f"{dockerfile_path} must not invoke archive-mode localedef on openEuler"
+        )
+        assert (
+            "localedef --no-archive -i en_US -c -f UTF-8 /usr/lib/locale/en_US.utf8"
+            in text
+        )
+        assert "locale -a | grep -qiE '^en_US\\.utf-?8$'" in text
+
+
 def _apply_patch(
     tmp_path: Path,
     patch_path: Path,
