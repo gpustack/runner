@@ -1190,16 +1190,25 @@ def test_ascend_hixl_channel_ids_survive_server_restart(tmp_path):
     assert len({value for pair in generations for value in pair}) == 4
 
 
-@pytest.mark.parametrize("architecture,skipped", [("310p", True), ("910b", False)])
+@pytest.mark.parametrize(
+    "recipe,architecture,skipped",
+    [
+        ("cann/Dockerfile.vllm", "310p", True),
+        ("cann/Dockerfile.vllm", "910b", False),
+        ("cann/Dockerfile.vllm.openeuler", "310p", True),
+        ("cann/Dockerfile.vllm.openeuler", "950", False),
+    ],
+)
 def test_hixl_host_build_skips_architecture_without_mooncake(
     tmp_path,
+    recipe,
     architecture,
     skipped,
 ):
-    dockerfile = (PACK_DIR / "cann/Dockerfile.vllm").read_text()
+    dockerfile = (PACK_DIR / recipe).read_text()
     stage_header = "FROM vllm-build AS vllm-build-hixl\n"
     if stage_header not in dockerfile:
-        pytest.skip("vllm-build-hixl stage is not present in pack/cann/Dockerfile.vllm")
+        pytest.skip(f"vllm-build-hixl stage is not present in pack/{recipe}")
     stage = dockerfile.split(stage_header, 1)[1]
     script = stage.split("<<EOF\n", 1)[1].split("\nEOF", 1)[0]
     output = tmp_path / "output"

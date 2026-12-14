@@ -226,7 +226,7 @@ Key conventions:
       Acceptance: `pack/resolve_dockerfile.sh` accepts an optional validated 5th argument `[flavor]` (`^[a-z0-9][a-z0-9_-]*$`), resolves `Dockerfile.<service>.<flavor>`, never falls back to combined `Dockerfile` when a flavor is specified, and preserves 3/4-arg behavior. `pack/expand_matrix.sh` parses `INPUT_ARGS` once outside the loop, merges `full_args` per rule from each rule's resolved Dockerfile without cross-rule env leakage, and emits workspace-independent `flavor` on every `build_jobs` entry. `.github/workflows/pack.yml` (via `env: INPUT_DOCKERFILE_FLAVOR`) and `Makefile` pass `flavor` to `resolve_dockerfile.sh`. `test_probe_wiring.py` extracts service names from `Dockerfile.<service>[.<flavor>]`, and both test suites cover positive/negative flavored resolution and expansion.
       Verify: `uv run pytest tests/pack/test_dockerfile_selection.py tests/pack/test_probe_wiring.py tests/pack/test_collect_dependencies.py`
 
-- [ ] **T2 · Active CANN 950 openEuler recipe and matrix rule (v0.34.0rc1)**
+- [x] **T2 · Active CANN 950 openEuler recipe and matrix rule (v0.34.0rc1)**
       Blocked by: T1
       Owns: `pack/cann/Dockerfile.vllm.openeuler`, `pack/matrix.yaml`
       Gate: review
