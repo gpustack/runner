@@ -555,7 +555,7 @@ def test_install_omni_fails_closed_when_commit_set_but_wheel_missing(tmp_path):
         )
         fake_omni = tmp_path / dockerfile_path.parent.name
         fake_omni.mkdir(parents=True, exist_ok=True)
-        rewritten = install_script.replace("/omni/workspace", str(fake_omni))
+        rewritten = install_script.replace("/omni/workspace", fake_omni.as_posix())
 
         missing_res = subprocess.run(  # noqa: S603
             ["bash", "-eo", "pipefail", "-c", rewritten],  # noqa: S607
