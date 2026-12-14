@@ -1,7 +1,7 @@
 diff --git a/vllm/utils/network_utils.py b/vllm/utils/network_utils.py
 --- a/vllm/utils/network_utils.py
 +++ b/vllm/utils/network_utils.py
-@@ -170,5 +170,8 @@
+@@ -189,6 +189,9 @@
      return range(dp_master_port, dp_master_port + 10)
 
 
@@ -10,7 +10,8 @@ diff --git a/vllm/utils/network_utils.py b/vllm/utils/network_utils.py
 +
  def get_open_port() -> int:
      """Get an open port for the vLLM process to listen on.
-@@ -178,8 +181,11 @@
+     An edge case to handle, is when we run data parallel,
+@@ -197,8 +200,11 @@
      Right now we reserve 10 ports for the data parallel master
      process. Currently it uses 2 ports.
      """

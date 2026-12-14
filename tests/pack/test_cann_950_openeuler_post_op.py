@@ -485,12 +485,15 @@ def _apply_patch(
 
 def _vllm_0300_preimage() -> str:
     return (
-        "\n" * 168
+        "\n" * 169
         + "def _get_reserved_port_range() -> range:\n"
         + "    return range(dp_master_port, dp_master_port + 10)\n\n\n"
         + "def get_open_port() -> int:\n"
         + '    """\n'
-        + "    Get an open port for the vLLM process to listen on.\n\n"
+        + "    Get an open port for the vLLM process to listen on.\n"
+        + "    An edge case to handle, is when we run data parallel,\n"
+        + "    we need to avoid ports that are potentially used by\n"
+        + "    the data parallel master process.\n"
         + "    Right now we reserve 10 ports for the data parallel master\n"
         + "    process. Currently it uses 2 ports.\n"
         + '    """\n'
@@ -498,17 +501,22 @@ def _vllm_0300_preimage() -> str:
         + "    port = _get_open_port()\n"
         + "    if port in reserved_port_range:\n"
         + "        port = _get_open_port(start_port=reserved_port_range.stop, max_attempts=1000)\n"
-        + "    return port\n"
+        + "    return port\n\n\n"
+        + "def get_open_ports_list(count: int = 5) -> list[int]:\n"
+        + "    return []\n"
     )
 
 
 def _vllm_0320_preimage() -> str:
     return (
-        "\n" * 167
+        "\n" * 187
         + "def _get_reserved_port_range() -> range:\n"
         + "    return range(dp_master_port, dp_master_port + 10)\n\n\n"
         + "def get_open_port() -> int:\n"
-        + '    """Get an open port for the vLLM process to listen on.\n\n'
+        + '    """Get an open port for the vLLM process to listen on.\n'
+        + "    An edge case to handle, is when we run data parallel,\n"
+        + "    we need to avoid ports that are potentially used by\n"
+        + "    the data parallel master process.\n"
         + "    Right now we reserve 10 ports for the data parallel master\n"
         + "    process. Currently it uses 2 ports.\n"
         + '    """\n'
@@ -516,8 +524,44 @@ def _vllm_0320_preimage() -> str:
         + "    port = _get_open_port()\n"
         + "    if port in reserved_port_range:\n"
         + "        port = _get_open_port(start_port=reserved_port_range.stop, max_attempts=1000)\n"
-        + "    return port\n"
+        + "    return port\n\n\n"
+        + "def get_open_ports_list(count: int = 5) -> list[int]:\n"
+        + "    return []\n"
     )
+
+
+def _patch_change_lines(patch_path: Path) -> list[str]:
+    return [
+        line
+        for line in patch_path.read_text(encoding="utf-8").splitlines()
+        if (line.startswith("+") and not line.startswith("+++"))
+        or (line.startswith("-") and not line.startswith("---"))
+    ]
+
+
+def _assert_non_eof_hunks_have_symmetric_context(patch_path: Path) -> None:
+    lines = patch_path.read_text(encoding="utf-8").splitlines()
+    hunks: list[list[str]] = []
+    for line in lines:
+        if line.startswith("@@ "):
+            hunks.append([])
+        elif hunks and not line.startswith("diff --git "):
+            hunks[-1].append(line)
+    # GNU patch --fuzz=0 treats a hunk with trailing context < leading context as EOF-anchored.
+    for idx, hunk in enumerate(hunks[:-1], 1):
+        leading = 0
+        for line in hunk:
+            if line.startswith(("+", "-")):
+                break
+            leading += 1
+        trailing = 0
+        for line in reversed(hunk):
+            if line.startswith(("+", "-")):
+                break
+            trailing += 1
+        assert trailing >= leading, (
+            f"{patch_path} hunk #{idx} has {trailing} trailing < {leading} leading context lines"
+        )
 
 
 def test_vendored_patches_apply_cleanly_and_reject_cross_version_mismatch(tmp_path):
@@ -532,6 +576,7 @@ def test_vendored_patches_apply_cleanly_and_reject_cross_version_mismatch(tmp_pa
 
     for path in (hixl_patch, ascend_patch, vllm_030_patch, vllm_032_patch):
         assert path.is_file(), f"missing vendored patch: {path}"
+        _assert_non_eof_hunks_have_symmetric_context(path)
 
     assert (
         hixl_patch.read_bytes()
@@ -543,9 +588,8 @@ def test_vendored_patches_apply_cleanly_and_reject_cross_version_mismatch(tmp_pa
             PACK_DIR / "cann/patches/vllm_ascend/001_remote_host_port.patch"
         ).read_bytes()
     )
-    assert (
-        vllm_032_patch.read_bytes()
-        == (PACK_DIR / "cann/patches/vllm/001_wrong_dp_ray.patch").read_bytes()
+    assert _patch_change_lines(vllm_032_patch) == _patch_change_lines(
+        PACK_DIR / "cann/patches/vllm/001_wrong_dp_ray.patch",
     )
 
     hixl_source = (
