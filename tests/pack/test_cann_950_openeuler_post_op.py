@@ -125,7 +125,14 @@ def _seed_sandbox(
 
     support_path = tmp_path / "docs" / "support-records.md"
     support_path.parent.mkdir(parents=True)
-    shutil.copy2(SUPPORT_RECORDS, support_path)
+    # Seed the sandbox copy with the target 950 0.30.0.post2 row in `prepared`
+    # state so promotion and partial-platform non-promotion tests stay valid
+    # after the live support ledger promotes to `published`.
+    seeded_support = SUPPORT_RECORDS.read_text(encoding="utf-8").replace(
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |",
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |",
+    )
+    support_path.write_text(seeded_support, encoding="utf-8")
 
     matrix = {
         "repository": "gpustack/runner",
@@ -807,11 +814,23 @@ def test_support_records_and_post_op_readme_ledger():
     assert expected_entry in readme_text
 
     support_lines = SUPPORT_RECORDS.read_text(encoding="utf-8").splitlines()
-    target_row = "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |"
+    target_prefix = (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 |"
+    )
+    matching_rows = [
+        (idx, line)
+        for idx, line in enumerate(support_lines)
+        if line.startswith(target_prefix)
+    ]
+    assert len(matching_rows) == 1
+    target_idx, target_row = matching_rows[0]
+    assert target_row in {
+        f"{target_prefix} prepared |",
+        f"{target_prefix} published |",
+    }
     existing_92_a3 = "| cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |"
-    assert target_row in support_lines
     assert existing_92_a3 in support_lines
-    assert support_lines.index(target_row) == support_lines.index(existing_92_a3) - 1
+    assert target_idx == support_lines.index(existing_92_a3) - 1
     assert (
         "| cann | 9.2 | vllm | 950 | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |"
         in support_lines
