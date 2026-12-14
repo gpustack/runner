@@ -227,6 +227,8 @@ RUN <<EOF
 
     source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
     source /usr/local/Ascend/nnal/atb/set_env.sh
+    # CANN set_env.sh clears errexit; restore fail-closed build semantics.
+    set -eo pipefail
 
     CMAKE_MAX_JOBS="${CMAKE_MAX_JOBS}"
     if [[ -z "${CMAKE_MAX_JOBS}" ]]; then
@@ -242,18 +244,18 @@ RUN <<EOF
     echo "Building vLLM Omni with the following environment variables:"
     env
 
-    # Build
+    # Build (vllm-omni pins setuptools<81.0.0,>=77.0.3; isolate in builder stage).
     git -C /tmp clone --recursive --shallow-submodules \
-        https://github.com/vllm-project/vllm-omni vllm_omni \
-        && pushd /tmp/vllm_omni \
-        && git checkout ${VLLM_OMNI_COMMIT} \
-        && git submodule update --init --recursive
-    pushd /tmp/vllm_omni \
-        && sed -i "/\"fa3-fwd.*\"/d" /tmp/vllm_omni/pyproject.toml \
-        && uv pip install pyyaml \
-        && python -v -m build --no-isolation --wheel \
-        && tree -hs /tmp/vllm_omni/dist \
-        && mv /tmp/vllm_omni/dist /workspace
+        https://github.com/vllm-project/vllm-omni vllm_omni
+    pushd /tmp/vllm_omni
+    git checkout ${VLLM_OMNI_COMMIT}
+    git submodule update --init --recursive
+    sed -i "/\"fa3-fwd.*\"/d" /tmp/vllm_omni/pyproject.toml
+    uv pip install pyyaml "setuptools>=77.0.3,<81.0.0"
+    python -m build --no-isolation --wheel
+    tree -hs /tmp/vllm_omni/dist
+    mv /tmp/vllm_omni/dist /workspace
+    popd
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -469,17 +471,26 @@ EOF
 
 ## Install Omni
 
+ARG VLLM_OMNI_COMMIT
+
 RUN --mount=type=bind,from=vllm-build-omni,source=/,target=/omni,rw <<EOF
     # Omni
 
-    if [[ ! -d /omni/workspace ]]; then
+    if [[ -z "${VLLM_OMNI_COMMIT}" ]]; then
         echo "Skipping vLLM Omni installation for ${TARGETARCH}..."
         exit 0
     fi
 
+    shopt -s nullglob
+    omni_wheels=(/omni/workspace/*.whl)
+    if [[ "${#omni_wheels[@]}" -eq 0 ]]; then
+        echo "[ERROR]: VLLM_OMNI_COMMIT=${VLLM_OMNI_COMMIT} was set, but no vllm-omni wheel was built in /omni/workspace" >&2
+        exit 1
+    fi
+
     # Install
     uv pip install --no-build-isolation \
-        /omni/workspace/*.whl
+        "${omni_wheels[@]}"
 
     # Dependencies
     cat <<EOT >/tmp/requirements.txt
