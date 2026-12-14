@@ -517,6 +517,18 @@ def test_openeuler_dockerfiles_avoid_archive_mode_localedef():
             in instructions
         )
         assert "ffmpeg -version && ffprobe -version" in instructions
+        assert 'uv pip install pyyaml "setuptools>=77.0.3,<81.0.0"' in instructions
+        omni_build = instructions.split("FROM vllm-build AS vllm-build-omni", 1)[
+            1
+        ].split("FROM vllm-build AS vllm-build-hixl", 1)[0]
+        assert "set -eo pipefail" in omni_build
+        install_omni = instructions.split("from=vllm-build-omni", 1)[1].split(
+            "\nEOF",
+            1,
+        )[0]
+        assert 'if [[ -z "${VLLM_OMNI_COMMIT}" ]]; then' in install_omni
+        assert 'if [[ "${#omni_wheels[@]}" -eq 0 ]]; then' in install_omni
+        assert "exit 1" in install_omni
 
     matrix = yaml.safe_load((PACK_DIR / "matrix.yaml").read_text(encoding="utf-8"))
     rules_950 = [
@@ -528,6 +540,42 @@ def test_openeuler_dockerfiles_avoid_archive_mode_localedef():
     ]
     assert len(rules_950) == 1
     assert "VLLM_OMNI_COMMIT=" not in (rules_950[0].get("args") or [])
+
+
+def test_install_omni_fails_closed_when_commit_set_but_wheel_missing(tmp_path):
+    for dockerfile_path in (
+        PACK_DIR / "cann/Dockerfile.vllm.openeuler",
+        POST_OP_DIR / "cann/Dockerfile.vllm",
+    ):
+        text = dockerfile_path.read_text(encoding="utf-8")
+        install_script = (
+            text.split("from=vllm-build-omni", 1)[1]
+            .split("<<EOF\n", 1)[1]
+            .split("\nEOF", 1)[0]
+        )
+        fake_omni = tmp_path / dockerfile_path.parent.name
+        fake_omni.mkdir(parents=True, exist_ok=True)
+        rewritten = install_script.replace("/omni/workspace", str(fake_omni))
+
+        missing_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", rewritten],  # noqa: S607
+            env={**os.environ, "VLLM_OMNI_COMMIT": "a8576ccb", "TARGETARCH": "amd64"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert missing_res.returncode != 0
+        assert "no vllm-omni wheel was built" in missing_res.stderr
+
+        skip_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", rewritten],  # noqa: S607
+            env={**os.environ, "VLLM_OMNI_COMMIT": "", "TARGETARCH": "amd64"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert skip_res.returncode == 0
+        assert "Skipping vLLM Omni installation" in skip_res.stdout
 
 
 def _apply_patch(
