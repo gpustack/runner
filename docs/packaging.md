@@ -10,48 +10,53 @@ local image builds only.
 ## Service file ownership
 
 Each accelerated backend owns its own directory under `pack/`, for example `pack/cuda/` or
-`pack/cann/`. A service is defined by a separate file named `Dockerfile.{service}`, so a
-backend that ships several services owns one file per service:
+`pack/cann/`. A service is defined by a file named `Dockerfile.{service}` (or
+`Dockerfile.{service}.{flavor}` when a backend variant requires an OS-specific recipe, such as
+`pack/cann/Dockerfile.vllm.openeuler`):
 
 ```text
-pack/{backend}/Dockerfile.{service}
+pack/{backend}/Dockerfile.{service}[.{flavor}]
 ```
 
-`pack/resolve_dockerfile.sh` resolves a `(backend, service)` pair to exactly one file. It
-fails with an error when the resolved path does not exist — a build never silently falls back
-to an unrelated service.
+`pack/resolve_dockerfile.sh` resolves a `(backend, service)` pair and optional `flavor`
+(`^[a-z0-9][a-z0-9_-]*$`) to exactly one file. It fails with an error when the flavor is
+invalid or the resolved path does not exist — a build never silently falls back to an unrelated
+service or unsuffixed recipe.
 
 ### Selected stage and historical exception
 
-The build target is the service name, so `pack/{backend}/Dockerfile.{service}` must define a
-stage of that name. That stage is the final image for the service, and `make package` passes
-it to `docker buildx build --target`.
+The build target is the service name, so `pack/{backend}/Dockerfile.{service}[.{flavor}]` must
+define a stage of that name. That stage is the final image for the service, and `make package`
+passes it to `docker buildx build --target`.
 
-There is one historical exception. For an explicitly requested post operation, the resolver first
-looks under `pack/.post_operation/<operation>/`. If `pack/.post_operation/<operation>/<backend>/Dockerfile.<service>`
-is absent, the combined filename `pack/.post_operation/<operation>/<backend>/Dockerfile` is
-accepted as a fallback. Those operations predate the per-service layout; new services always use
-the per-service filename.
+There is one historical exception. For an explicitly requested post operation without a `flavor`,
+the resolver first looks under `pack/.post_operation/<operation>/`. If
+`pack/.post_operation/<operation>/<backend>/Dockerfile.<service>` is absent, the combined filename
+`pack/.post_operation/<operation>/<backend>/Dockerfile` is accepted as a fallback. When a
+`flavor` is set, the historical combined `Dockerfile` fallback never applies: the matching
+`Dockerfile.{service}.{flavor}` must exist or resolution fails.
 
 The rule lives in one place — the resolver — so both the matrix expansion and the build read
 the same decision:
 
 ```sh
-pack/resolve_dockerfile.sh <pack directory> <backend> <service> [post operation]
+pack/resolve_dockerfile.sh <pack directory> <backend> <service> [post operation] [flavor]
 ```
 
 ## Build matrix
 
 `pack/matrix.yaml` is the source of the build matrix. Each rule names a `backend`, the
-`services` it supports, and optional per-platform `platforms` and build `args`.
+`services` it supports, and optional `flavor`, per-platform `platforms`, and build `args`.
 CUDA/VoxBox and CANN/MindIE have explicit rules for their existing published runtime and platform combinations.
 
 `pack/expand_matrix.sh` turns those rules into concrete build jobs:
 
 1. Rules are filtered by backend and by the requested target service.
-2. `ARG` defaults are read from the resolved Dockerfile and merged under the rule `args`.
+2. Each rule resolves its own Dockerfile (passing its `flavor` when set) and merges that file's
+   `ARG` defaults under the rule `args` (and any `INPUT_ARGS`) without leaking across rules.
 3. Backend and service versions are split into major/minor components for tag construction.
-4. Each surviving rule becomes one job per requested platform.
+4. Each surviving rule becomes one job per requested platform, carrying `flavor` (`""` when unset)
+   so both `Pack` and `make package` pass it to `pack/resolve_dockerfile.sh`.
 
 The tag is assembled from those parts, following the naming convention: a backend version with
 its patch dropped, an optional backend variant, and the service with its full version. A `-dev`
@@ -60,6 +65,10 @@ suffix is appended unless the expansion is for a release. Everything is lowercas
 `make package` consumes the expanded jobs directly. Each job builds with
 `--platform {platform}` and tags `{namespace}/{repository}:{platform_tag}`, with a buildx
 builder named `gpustack` that supports emulation for foreign platforms.
+
+When switching an existing tag's base OS (such as migrating CANN `950` tags from Ubuntu to
+openEuler), dispatch `Pack` with `with_cache=false` so stale Ubuntu build-cache layers in
+`runner-build-cache` are not reused on the first openEuler build.
 
 ## Standalone and bundled Routers
 
@@ -172,7 +181,10 @@ Keep defaults visible to matrix expansion, and redeclare arguments in stages tha
 Use heredoc syntax for multiline `RUN` commands, following the surrounding recipes.
 State compatibility reasons beside the relevant version or patch.
 
-The file is `pack/<backend>/Dockerfile.<service>`, with the backend directory as its build context.
+The file is `pack/<backend>/Dockerfile.<service>[.<flavor>]`, with the backend directory as its build context.
+For example, CANN `950` (`A5`) vLLM rules set `flavor: "openeuler"` and build from
+`pack/cann/Dockerfile.vllm.openeuler`, while `a3`, `910b`, and `310p` stay on Ubuntu
+`pack/cann/Dockerfile.vllm`.
 Define the service's named final target and preserve its runtime ancestry, platform branches, and entrypoint.
 Active recipes do not require dependency-probe arguments, shared mounts, embedded metadata, or export stages.
 Pack collects dependencies from the final image through the central collector.

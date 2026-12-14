@@ -49,6 +49,7 @@ Engines are stable-only; `vllm-ascend` prereleases may pair with their documente
 An unflagged release with an rc tag can use a unique stable tag on the same commit and release line.
 
 Normalize CANN hardware aliases: `950`, `a5`, and `950/a5` to `950`; `a3`, `910c`, and `a3/910c` to `a3`; and `910b` and `310p` to themselves.
+Always write canonical lowercase `CANN_ARCHS` values (`950`, `a3`, `910b`, `310p`) in `pack/matrix.yaml`.
 Runtime lines match `8.5` with `8.5.0`, `8.3` with `8.3.rc1`, and `8.2` with `8.2.rc1`.
 
 Research exact upstream release tags or commits, release notes, requirements, Dockerfiles, issues, and image manifests.
@@ -71,7 +72,11 @@ Set `VLLM_TORCHCODEC_VERSION` only for a broken base wheel and clear it when fix
 Align `VLLM_HIXL_COMMIT` with the CANN host-library ABI.
 `SGLANG_NVIDIA_HPCX_VERSION` and `SGLANG_AWS_EFA_VERSION` track the CUDA base line, not SGLang.
 For Ascend base images, inspect each platform's child manifest before changing platform coverage.
-When upgrading an engine or source-built companion, also audit inline `pip install` / `uv pip install` pins in the affected Dockerfiles (such as `fastokens`, `ray`, and LMCache build-time `grpcio`/`grpcio-tools`) against both upstream requirements and runtime version guards in upstream source code, keeping `fastokens` in lockstep across CUDA, ROCm, and CANN vLLM recipes.
+When upgrading an engine or source-built companion, also audit inline `pip install` / `uv pip install` pins in the affected Dockerfiles (such as `fastokens`, `ray`, and LMCache build-time `grpcio`/`grpcio-tools`) against both upstream requirements and runtime version guards in upstream source code, keeping `fastokens` in lockstep across all four vLLM Dockerfiles (`pack/cuda/Dockerfile.vllm`, `pack/rocm/Dockerfile.vllm`, `pack/cann/Dockerfile.vllm`, and `pack/cann/Dockerfile.vllm.openeuler`).
+
+For `cann/vllm`, Ascend `950` rules in `pack/matrix.yaml` use `flavor: "openeuler"`, `pack/cann/Dockerfile.vllm.openeuler`, and `-a5-openeuler` `CANN_BASE_IMAGE` tags; non-`950` variants (`a3`, `910b`, `310p`) stay on Ubuntu `pack/cann/Dockerfile.vllm` without `flavor` or `-openeuler` tags.
+Settle `cann/vllm` as `blocked` if a release lacks a verified multi-arch (`linux/amd64`, `linux/arm64`) `-a5-openeuler` image — never fall back `950` to an Ubuntu `-a5` tag.
+Keep shared ARGs (including `VLLM_OMNI_COMMIT`), `ray`, `vllm-router`, patch hooks, and the HIXL symbol-pairing gate in lockstep across both CANN vLLM Dockerfiles.
 
 Review each affected patch against the exact selected source revision with `git apply --check`.
 Record `retain`, `adapt`, `remove`, or `add`, with reasons, bare PEP 440 versions, platforms, and `https://` sources.

@@ -11,7 +11,7 @@ Start with the guide for the affected contract:
 | --- | --- | --- |
 | Runner selection and public API | [API reference](docs/modules/gpustack_runner.md) | `gpustack_runner/runner.py`, `__init__.py`, `__main__.py` |
 | Supported versions and platforms | [Supported runners](docs/supported-runners.md) | `gpustack_runner/runner.py.json`, `pack/matrix.yaml`, `docs/support-records.md` |
-| Recipes and image production | [Packaging](docs/packaging.md) | `pack/<backend>/Dockerfile.<service>`, `resolve_dockerfile.sh`, `expand_matrix.sh`, `.github/workflows/pack.yml` |
+| Recipes and image production | [Packaging](docs/packaging.md) | `pack/<backend>/Dockerfile.<service>[.<flavor>]`, `resolve_dockerfile.sh`, `expand_matrix.sh`, `.github/workflows/pack.yml` |
 | Installed dependencies | [Dependency metadata](docs/dependency-metadata.md) | `pack/dependencies.json`, `probe_dependencies.py`, `collect_dependencies.py`, `promote_support.py`, `merge_runner.sh` |
 | Release proposals and PR revisions | [Release automation](docs/release-automation.md) | `.auto-sync/taskpack.yaml`, `.auto-sync/digests.lock.json`, `.auto-sync/instructions.md`, `.auto-sync/checks/validate_candidate.py`, `.github/workflows/auto-sync.yml` |
 
@@ -35,8 +35,8 @@ Serialize JSON and YAML as data. NEVER execute PR comments or model output as sh
 Keep comments short. State the rule and its reason, rather than task identifiers or revision history.
 Write repository documentation in concise English.
 
-Active recipes use `pack/<backend>/Dockerfile.<service>` and the matching service target.
-Resolve files through `pack/resolve_dockerfile.sh`; historical fallback is limited to explicit post operations.
+Active recipes use `pack/<backend>/Dockerfile.<service>[.<flavor>]` (such as `pack/cann/Dockerfile.vllm.openeuler` for CANN 950 openEuler) and the matching service target.
+Resolve files through `pack/resolve_dockerfile.sh`; historical combined-`Dockerfile` fallback is limited to explicit post operations without a flavor.
 Keep version and patch compatibility reasons beside their owning declarations.
 Review every affected patch: retain, adapt, remove, or add. Check application against the exact selected source revision.
 Patch application and available manifests do not prove image execution or GPU compatibility.

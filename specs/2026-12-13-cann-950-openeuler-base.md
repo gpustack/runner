@@ -1,6 +1,6 @@
 # Spec: CANN 950 (A5) openEuler Base Image Migration
 
-Status: Building
+Status: Shipped
 Type: Feature
 
 ## Summary
@@ -247,7 +247,7 @@ Key conventions:
       Acceptance: `validate_candidate.py` allowlists `pack/cann/Dockerfile.vllm.openeuler`, validates constrained `flavor` in `pack/matrix.yaml`, enforces `CANN_ARCHS=950` -> `flavor: "openeuler"` + `-openeuler` base tag and non-950 -> no `flavor` + non-`-openeuler` base tag (falling back to resolved Dockerfile defaults when omitted from rule args), enforces cross-file parity (shared ARGs including `VLLM_OMNI_COMMIT`, `ray`, patch hooks, HIXL symbol-pairing gate) between `Dockerfile.vllm` and `Dockerfile.vllm.openeuler`, enforces `fastokens` lockstep across all 4 vLLM Dockerfiles, resolves flavored rules in `_validate_pack_scripts`, and handles dual CANN Dockerfiles cleanly in `_validate_router_reconciliation`. `.auto-sync/instructions.md` documents the new file and 950 openEuler / blocked policy while staying `<= 24576` bytes. `.auto-sync/digests.lock.json` matches updated SHA-256 digests. Positive and negative behavior tests cover every new rejection gate.
       Verify: `uv run pytest tests/pack/test_validate_candidate.py`
 
-- [ ] **T5 · Documentation alignment and full integration verification**
+- [x] **T5 · Documentation alignment and full integration verification**
       Blocked by: T1, T2, T3, T4
       Owns: `docs/packaging.md`, `docs/release-automation.md`, `AGENTS.md`
       Acceptance: Documents `flavor` (`Dockerfile.<service>.<flavor>`), the CANN 950 openEuler policy, and the `with_cache=false` guidance for base-OS swaps. Full offline test suite, workflow lint, strict MkDocs build, and all-file pre-commit hooks pass cleanly.
@@ -268,7 +268,7 @@ code solid enough prior to committing the changes necessary to implement this en
 - `tests/pack/test_cann_950_openeuler_post_op.py`: `2026-12-13` - verify vendored patches apply cleanly (`--fuzz=0`) against pinned pre-image hunks and post-op matrix expands to all 4 `cann9.2-950` platform jobs.
 
 #### Integration tests
-- `tests/pack/test_collect_dependencies.py`: verify `expand_matrix.sh` output with `flavor` passes `collect_dependencies.py freeze` and rerun `--previous` equality checks with deterministic `matrix_digest`.
+- `tests/pack/test_dockerfile_selection.py`: verify `expand_matrix.sh` output with `flavor` passes `collect_dependencies.py freeze` and rerun `--previous` equality checks with deterministic `matrix_digest`.
 - `tests/pack/test_cann_950_openeuler_post_op.py`: sandbox `merge_runner.sh` + `promote_support.py` run in post-operation mode for `cann9.2-950-vllm0.30.0` (`0.30.0.post2`) and `cann9.2-950-vllm0.32.0` (`0.32.0rc1`) across `linux/amd64` and `linux/arm64`, confirming in-place catalog updates without leaking `flavor`, `original_backend_version == "9.2.1"`, promotion of `0.30.0.post2` to `published`, and non-promotion on partial single-platform receipts.
 - Repository-wide checks: `uv run pytest tests/gpustack_runner tests/pack`, `uv run python .auto-sync/checks/lint_workflows.py`, `uv run mkdocs build --strict`, `uv run pre-commit run --all-files --show-diff-on-failure`.
 
