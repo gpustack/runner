@@ -1036,6 +1036,7 @@
         "docker_image": "gpustack/runner:cann9.2-950-vllm0.30.0",
         "deprecated": false,
         "dependencies": {
+          "diffusers": "0.40.0",
           "lmcache": "0.4.4",
           "lmcache-ascend": "0.5.6",
           "mooncake-transfer-engine": "0.3.11.post1",
@@ -1045,6 +1046,7 @@
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
           "vllm-ascend": "0.30.0.post2",
+          "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
       },
@@ -1059,6 +1061,7 @@
         "docker_image": "gpustack/runner:cann9.2-950-vllm0.30.0",
         "deprecated": false,
         "dependencies": {
+          "diffusers": "0.40.0",
           "lmcache": "0.4.4",
           "lmcache-ascend": "0.5.6",
           "mooncake-transfer-engine": "0.3.11.post1",
@@ -1068,6 +1071,7 @@
           "transformers": "5.14.1",
           "vllm": "0.30.0+empty",
           "vllm-ascend": "0.30.0.post2",
+          "vllm-omni": "0.30.0+cpu",
           "vllm-router": "0.1.17"
         }
       },
