@@ -1,0 +1,40 @@
+rules:
+
+  # Rebuild released CANN 9.2 950 (A5) vLLM 0.30.0 and 0.32.0 images on
+  # openEuler 24.03 base images while keeping their existing image tags.
+  #
+  # CANN_VERSION carries 9.2.1 so expand_matrix.sh emits backend_version=9.2
+  # and original_backend_version=9.2.1 matching the existing catalog rows.
+
+  # Ascend CANN 9.2.1, vLLM 0.30.0 via vllm-ascend v0.30.0.post2 on openEuler 24.03.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2.1"
+      - "CANN_ARCHS=950"
+      - "PYTHON_VERSION=3.12"
+      - "VLLM_VERSION=0.30.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.30.0.post2-a5-openeuler"
+      - "VLLM_LMCACHE_VERSION=0.4.4"
+      - "VLLM_LMCACHE_ASCEND_VERSION=0.5.6"
+      - "VLLM_MOONCAKE_VERSION=0.3.11.post1"
+      - "VLLM_ROUTER_VERSION=0.1.17"
+      - "VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a"
+
+  # Ascend CANN 9.2.1, vLLM 0.32.0 via vllm-ascend v0.32.0rc1 on openEuler 24.03.
+  # LMCache disabled: LMCache-Ascend supports vLLM 0.23-0.30 on CANN only.
+  - backend: "cann"
+    services:
+      - "vllm"
+    args:
+      - "CANN_VERSION=9.2.1"
+      - "CANN_ARCHS=950"
+      - "PYTHON_VERSION=3.12"
+      - "VLLM_VERSION=0.32.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.32.0rc1-a5-openeuler"
+      - "VLLM_LMCACHE_VERSION="
+      - "VLLM_LMCACHE_ASCEND_VERSION="
+      - "VLLM_MOONCAKE_VERSION=0.3.14"
+      - "VLLM_ROUTER_VERSION=0.1.17"
+      - "VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a"

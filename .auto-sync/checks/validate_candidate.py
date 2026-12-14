@@ -31,6 +31,41 @@ SUBSCRIPTIONS = (
 UPSTREAM_IDS = {"vllm", "sglang", "vllm-ascend"}
 BACKENDS = {"cann", "corex", "cuda", "dtk", "hggc", "maca", "musa", "rocm"}
 SERVICES = {"vllm", "sglang", "mindie", "voxbox"}
+FLAVOR_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]*\Z", re.ASCII)
+SUPPORTED_FLAVORS: dict[tuple[str, str], frozenset[str]] = {
+    ("cann", "vllm"): frozenset({"openeuler"}),
+}
+CANN_VLLM_UBUNTU_DOCKERFILE = "pack/cann/Dockerfile.vllm"
+CANN_VLLM_OPENEULER_DOCKERFILE = "pack/cann/Dockerfile.vllm.openeuler"
+CANN_VLLM_SHARED_ARGS = (
+    "PYTHON_VERSION",
+    "CANN_VERSION",
+    "VLLM_VERSION",
+    "VLLM_TORCH_VERSION",
+    "VLLM_LMCACHE_VERSION",
+    "VLLM_LMCACHE_ASCEND_VERSION",
+    "VLLM_MOONCAKE_VERSION",
+    "VLLM_ROUTER_VERSION",
+    "VLLM_HIXL_COMMIT",
+    "VLLM_OMNI_COMMIT",
+)
+VLLM_FASTOKENS_DOCKERFILES = (
+    "pack/cuda/Dockerfile.vllm",
+    "pack/rocm/Dockerfile.vllm",
+    CANN_VLLM_UBUNTU_DOCKERFILE,
+    CANN_VLLM_OPENEULER_DOCKERFILE,
+)
+OPENEULER_FORBIDDEN_TOOLS_RE = re.compile(
+    r"\b(?:apt-get|apt|dpkg(?:-[a-z0-9_-]+)?|update-alternatives)\b",
+)
+OPENEULER_JEMALLOC_PATH = "/usr/lib64/libjemalloc.so.2"
+OPENEULER_LD_PRELOAD_RE = re.compile(
+    r"LD_PRELOAD=/usr/lib64/libjemalloc\.so\.2(?::|\b)",
+)
+UBUNTU_JEMALLOC_SUBSTR = "-linux-gnu/libjemalloc.so.2"
+CANN_CANONICAL_ARCHS = frozenset({"950", "a3", "910b", "310p"})
+CANN_950_OPENEULER_TAG_SUFFIXES = ("-a5-openeuler", "-950-openeuler")
+CANN_950_TAG_RE = re.compile(r"(?:^|-)(?:a5|950)(?:-|$)", re.IGNORECASE)
 STATUSES = {"ready", "unchanged", "blocked", "failed"}
 DECISIONS = {"retain", "update", "disable", "source"}
 DISPOSITIONS = {"retain", "adapt", "remove", "add"}
@@ -1644,7 +1679,7 @@ def _validate_matrix(root: Path) -> list[dict[str, object]]:
             isinstance(rule, dict)
             and {"backend", "services"}
             <= rule.keys()
-            <= {"backend", "services", "platforms", "args"},
+            <= {"backend", "services", "flavor", "platforms", "args"},
             f"pack/matrix.yaml rule[{idx}] has invalid keys",
         )
         _require(
@@ -1659,6 +1694,19 @@ def _validate_matrix(root: Path) -> list[dict[str, object]]:
             and len(set(services)) == len(services),
             f"pack/matrix.yaml rule[{idx}] invalid services",
         )
+        if "flavor" in rule:
+            flavor = rule["flavor"]
+            _require(
+                isinstance(flavor, str) and bool(FLAVOR_RE.fullmatch(flavor)),
+                f"pack/matrix.yaml rule[{idx}] invalid flavor: {flavor!r}",
+            )
+            backend_name = str(rule["backend"])
+            for service in services:
+                _require(
+                    flavor
+                    in SUPPORTED_FLAVORS.get((backend_name, service), frozenset()),
+                    f"pack/matrix.yaml rule[{idx}] unsupported flavor {flavor!r} for {backend_name}/{service}",
+                )
         if "platforms" in rule:
             platforms = rule["platforms"]
             _require(
@@ -1696,23 +1744,48 @@ def _validate_matrix(root: Path) -> list[dict[str, object]]:
     return rules
 
 
-def _parse_dockerfile_args(text: str) -> dict[str, str]:
+def _strip_shell_comments(text: str) -> str:
+    """Drop full-line and whitespace-preceded inline `#` comments for active-code checks."""
+    active_lines: list[str] = []
+    for raw_line in text.splitlines():
+        if raw_line.lstrip().startswith("#"):
+            continue
+        cleaned = re.sub(r"(?:^|\s)#.*$", "", raw_line)
+        if cleaned.strip():
+            active_lines.append(cleaned)
+    return "\n".join(active_lines)
+
+
+def _parse_dockerfile_args(text: str, label: str | None = None) -> dict[str, str]:
     args: dict[str, str] = {}
+    seen_from = False
     for line in text.splitlines():
-        if line.upper().startswith("FROM "):
-            break
-        match = re.fullmatch(r"ARG\s+([A-Z][A-Z0-9_]*)(?:=(.*))?", line.strip())
-        if match:
-            args[match[1]] = "" if match[2] is None else match[2].strip('"')
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.upper().startswith("FROM "):
+            seen_from = True
+            continue
+        if not seen_from:
+            match = re.fullmatch(r"ARG\s+([A-Z][A-Z0-9_]*)(?:=(.*))?", stripped)
+            if match:
+                args[match[1]] = "" if match[2] is None else match[2].strip('"')
+        elif label is not None:
+            override = re.fullmatch(r"ARG\s+([A-Z][A-Z0-9_]*)=(.*)", stripped)
+            _require(
+                override is None,
+                f"{label} must not override ARG defaults after FROM: {stripped!r}",
+            )
     return args
 
 
 def _collect_patch_refs(text: str) -> tuple[set[str], set[tuple[str, str]]]:
+    active_text = _strip_shell_comments(text)
     globs: set[str] = set()
     explicit: set[tuple[str, str]] = set()
     for subdir, filename in re.findall(
         r"(?:/workspace/)?patches/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.*-]+\.patch)",
-        text,
+        active_text,
     ):
         if filename == "*.patch":
             globs.add(subdir)
@@ -1721,12 +1794,27 @@ def _collect_patch_refs(text: str) -> tuple[set[str], set[tuple[str, str]]]:
     return globs, explicit
 
 
-def _extract_cann_base_plugin_version(image: str, label: str) -> Version:
+def _subscription_dockerfiles(backend: str, service: str) -> tuple[str, ...]:
+    base = f"pack/{backend}/Dockerfile.{service}"
+    flavors = sorted(SUPPORTED_FLAVORS.get((backend, service), ()))
+    return (base, *(f"{base}.{flavor}" for flavor in flavors))
+
+
+def _extract_image_tag(image: str, label: str) -> str:
     _require(
         ":" in image,
         f"{label} CANN_BASE_IMAGE must include an explicit tag: {image!r}",
     )
     tag = image.rsplit(":", 1)[1].strip()
+    _require(
+        bool(tag),
+        f"{label} CANN_BASE_IMAGE must include a non-empty tag: {image!r}",
+    )
+    return tag
+
+
+def _extract_cann_base_plugin_version(image: str, label: str) -> Version:
+    tag = _extract_image_tag(image, label)
     stripped = tag.removeprefix("v")
     stripped = re.sub(
         r"(?:-(?:950|a5|a3|910b|910c|310p|openeuler))+$",
@@ -1735,6 +1823,282 @@ def _extract_cann_base_plugin_version(image: str, label: str) -> Version:
         flags=re.IGNORECASE,
     )
     return _parse_bare_pep440(stripped, f"{label} CANN_BASE_IMAGE tag")
+
+
+def _extract_ray_pins(text: str, label: str) -> dict[str, str]:
+    active_text = _strip_shell_comments(text)
+    ray_versions: set[str] = set()
+    for raw_line in active_text.splitlines():
+        assign = re.match(
+            r"^\s*(?:(?:export|ARG|ENV)\s+)?RAY_VERSION=(.+?)\s*$",
+            raw_line,
+        )
+        if not assign:
+            continue
+        rhs = assign.group(1).strip()
+        if (rhs.startswith('"') and rhs.endswith('"')) or (
+            rhs.startswith("'") and rhs.endswith("'")
+        ):
+            rhs = rhs[1:-1]
+        _require(
+            bool(rhs) and not any(ch in rhs for ch in (" ", "\t", '"', "'", "$")),
+            f"{label} invalid RAY_VERSION assignment: {raw_line.strip()!r}",
+        )
+        ray_versions.add(rhs)
+    _require(
+        len(ray_versions) <= 1,
+        f"{label} has conflicting RAY_VERSION assignments: {sorted(ray_versions)}",
+    )
+    ray_version = next(iter(ray_versions), None)
+
+    pins: dict[str, str] = {}
+    for raw_line in active_text.splitlines():
+        stripped = raw_line.strip()
+        for match in re.finditer(r"\bray\[(client|default)\]([^\s\"'\\]+)", stripped):
+            extra, spec = match.group(1), match.group(2)
+            if ray_version is not None:
+                spec = spec.replace("${RAY_VERSION}", ray_version).replace(
+                    "$RAY_VERSION",
+                    ray_version,
+                )
+            _require(
+                "$" not in spec,
+                f"{label} ray[{extra}] contains unresolved variable: {spec!r}",
+            )
+            full_spec = f"ray[{extra}]{spec}"
+            if extra in pins:
+                _require(
+                    pins[extra] == full_spec,
+                    f"{label} has conflicting ray[{extra}] pins: {pins[extra]!r} vs {full_spec!r}",
+                )
+            pins[extra] = full_spec
+    for extra in ("client", "default"):
+        _require(
+            extra in pins,
+            f"{label} missing ray[{extra}] pin",
+        )
+    return pins
+
+
+def _extract_fastokens_pin(text: str, label: str) -> str:
+    active_text = _strip_shell_comments(text)
+    found: set[str] = set()
+    for raw_line in active_text.splitlines():
+        stripped = raw_line.strip()
+        for match in re.finditer(
+            r"(?<![A-Za-z0-9_.-])fastokens(?:\[[^\]]*\])?(?:([=<>!~]=?)([^\s\"'\\,;]+))?",
+            stripped,
+        ):
+            op, ver = match.group(1), match.group(2)
+            _require(
+                op == "==" and bool(ver),
+                f"{label} fastokens must use an exact == pin, found {match.group(0)!r}",
+            )
+            parsed = _parse_bare_pep440(ver, f"{label} fastokens pin")
+            found.add(str(parsed))
+    _require(
+        len(found) == 1,
+        f"{label} must pin a single fastokens==<version>, found {sorted(found)}",
+    )
+    return next(iter(found))
+
+
+def _validate_cann_openeuler_dockerfile(text: str, args: dict[str, str]) -> None:
+    rel = CANN_VLLM_OPENEULER_DOCKERFILE
+    active_text = _strip_shell_comments(text)
+    default_archs = args.get("CANN_ARCHS", "").strip()
+    _require(
+        default_archs == "950",
+        f"{rel} default CANN_ARCHS must be '950', got {default_archs!r}",
+    )
+    base_image = args.get("CANN_BASE_IMAGE", "").strip()
+    tag = _extract_image_tag(base_image, rel)
+    _require(
+        tag.endswith(CANN_950_OPENEULER_TAG_SUFFIXES),
+        f"{rel} default CANN_BASE_IMAGE tag must end with one of "
+        f"{CANN_950_OPENEULER_TAG_SUFFIXES}: {base_image!r}",
+    )
+    forbidden = OPENEULER_FORBIDDEN_TOOLS_RE.search(active_text)
+    if forbidden is not None:
+        msg = (
+            f"{rel} must not use Debian/Ubuntu tool "
+            f"{forbidden.group(0)!r} (apt/apt-get/dpkg/update-alternatives)"
+        )
+        raise ValidationError(msg)
+    _require(
+        OPENEULER_LD_PRELOAD_RE.search(active_text) is not None,
+        f"{rel} must preload {OPENEULER_JEMALLOC_PATH} via LD_PRELOAD",
+    )
+    _require(
+        UBUNTU_JEMALLOC_SUBSTR not in active_text,
+        f"{rel} must not reference Ubuntu jemalloc path ({UBUNTU_JEMALLOC_SUBSTR})",
+    )
+
+
+def _validate_cann_vllm_os_policy(
+    rules: list[dict[str, object]],
+    dockerfile_args: dict[str, dict[str, str]],
+) -> None:
+    for idx, rule in enumerate(rules):
+        if str(rule["backend"]) != "cann":
+            continue
+        services = rule["services"]
+        if not isinstance(services, list) or "vllm" not in services:
+            continue
+        flavor = rule.get("flavor")
+        resolved_rel = (
+            f"pack/cann/Dockerfile.vllm.{flavor}"
+            if isinstance(flavor, str) and flavor
+            else CANN_VLLM_UBUNTU_DOCKERFILE
+        )
+        df_args = dockerfile_args[resolved_rel]
+        rule_args = {
+            arg.split("=", 1)[0]: arg.split("=", 1)[1]
+            for arg in rule.get("args", [])
+            if isinstance(arg, str) and "=" in arg
+        }
+        raw_archs = (
+            rule_args["CANN_ARCHS"].strip()
+            if "CANN_ARCHS" in rule_args
+            else df_args.get("CANN_ARCHS", "").strip()
+        )
+        _require(
+            bool(raw_archs),
+            f"pack/matrix.yaml rule[{idx}] cann/vllm requires non-empty CANN_ARCHS",
+        )
+        effective_archs = CANN_ALIASES.get(raw_archs.lower())
+        _require(
+            effective_archs is not None,
+            f"pack/matrix.yaml rule[{idx}] cann/vllm unknown CANN_ARCHS: {raw_archs!r}",
+        )
+        effective_base = (
+            rule_args["CANN_BASE_IMAGE"].strip()
+            if "CANN_BASE_IMAGE" in rule_args
+            else df_args.get("CANN_BASE_IMAGE", "").strip()
+        )
+        _require(
+            bool(effective_base),
+            f"pack/matrix.yaml rule[{idx}] cann/vllm requires non-empty CANN_BASE_IMAGE",
+        )
+        tag = _extract_image_tag(
+            effective_base,
+            f"pack/matrix.yaml rule[{idx}] cann/vllm",
+        )
+        if effective_archs == "950":
+            _require(
+                flavor == "openeuler",
+                f"pack/matrix.yaml rule[{idx}] cann/vllm CANN_ARCHS=950 must set flavor: 'openeuler'",
+            )
+            _require(
+                tag.endswith(CANN_950_OPENEULER_TAG_SUFFIXES),
+                f"pack/matrix.yaml rule[{idx}] cann/vllm CANN_ARCHS=950 CANN_BASE_IMAGE tag must end with one of "
+                f"{CANN_950_OPENEULER_TAG_SUFFIXES}: {effective_base!r}",
+            )
+        else:
+            _require(
+                flavor is None,
+                f"pack/matrix.yaml rule[{idx}] non-950 cann/vllm ({effective_archs}) must omit flavor, got {flavor!r}",
+            )
+            _require(
+                not tag.lower().endswith("-openeuler"),
+                f"pack/matrix.yaml rule[{idx}] non-950 cann/vllm ({effective_archs}) CANN_BASE_IMAGE tag must not end with '-openeuler': {effective_base!r}",
+            )
+            _require(
+                CANN_950_TAG_RE.search(tag) is None,
+                f"pack/matrix.yaml rule[{idx}] non-950 cann/vllm ({effective_archs}) CANN_BASE_IMAGE tag must not reference 950/a5: {effective_base!r}",
+            )
+        _require(
+            raw_archs in CANN_CANONICAL_ARCHS,
+            f"pack/matrix.yaml rule[{idx}] cann/vllm CANN_ARCHS must use canonical lowercase value "
+            f"{sorted(CANN_CANONICAL_ARCHS)}, got {raw_archs!r}",
+        )
+
+
+def _validate_cann_vllm_parity(
+    dockerfile_texts: dict[str, str],
+    dockerfile_args: dict[str, dict[str, str]],
+    dockerfile_globs: dict[str, set[str]],
+    dockerfile_explicit: dict[str, set[tuple[str, str]]],
+) -> None:
+    ubuntu_rel = CANN_VLLM_UBUNTU_DOCKERFILE
+    openeuler_rel = CANN_VLLM_OPENEULER_DOCKERFILE
+    ubuntu_args = dockerfile_args[ubuntu_rel]
+    openeuler_args = dockerfile_args[openeuler_rel]
+
+    for arg_name in CANN_VLLM_SHARED_ARGS:
+        _require(
+            arg_name in ubuntu_args and arg_name in openeuler_args,
+            f"shared ARG {arg_name} must be declared in both {ubuntu_rel} and {openeuler_rel}",
+        )
+        _require(
+            ubuntu_args[arg_name] == openeuler_args[arg_name],
+            f"shared ARG {arg_name} parity mismatch between {ubuntu_rel} ({ubuntu_args[arg_name]!r}) and {openeuler_rel} ({openeuler_args[arg_name]!r})",
+        )
+
+    ubuntu_plug = _extract_cann_base_plugin_version(
+        ubuntu_args["CANN_BASE_IMAGE"],
+        ubuntu_rel,
+    )
+    openeuler_plug = _extract_cann_base_plugin_version(
+        openeuler_args["CANN_BASE_IMAGE"],
+        openeuler_rel,
+    )
+    _require(
+        ubuntu_plug == openeuler_plug,
+        f"CANN_BASE_IMAGE plugin version parity mismatch between {ubuntu_rel} ({ubuntu_plug}) and {openeuler_rel} ({openeuler_plug})",
+    )
+    ubuntu_ascend = ubuntu_args.get("VLLM_ASCEND_VERSION", "").strip()
+    openeuler_ascend = openeuler_args.get("VLLM_ASCEND_VERSION", "").strip()
+    _require(
+        ubuntu_ascend == openeuler_ascend,
+        f"VLLM_ASCEND_VERSION parity mismatch between {ubuntu_rel} ({ubuntu_ascend!r}) and {openeuler_rel} ({openeuler_ascend!r})",
+    )
+
+    ubuntu_active = _strip_shell_comments(dockerfile_texts[ubuntu_rel])
+    openeuler_active = _strip_shell_comments(dockerfile_texts[openeuler_rel])
+    router_ver = ubuntu_args.get("VLLM_ROUTER_VERSION", "").strip()
+    if router_ver:
+        for rel, active in (
+            (ubuntu_rel, ubuntu_active),
+            (openeuler_rel, openeuler_active),
+        ):
+            _require(
+                _ROUTER_INSTALL_MARKER in active and "command -v vllm-router" in active,
+                f"{rel} declares VLLM_ROUTER_VERSION={router_ver!r} but is missing active vllm-router install or presence check",
+            )
+    else:
+        _require(
+            (_ROUTER_INSTALL_MARKER in ubuntu_active)
+            == (_ROUTER_INSTALL_MARKER in openeuler_active),
+            f"vllm-router install presence must match between {ubuntu_rel} and {openeuler_rel}",
+        )
+
+    ubuntu_ray = _extract_ray_pins(dockerfile_texts[ubuntu_rel], ubuntu_rel)
+    openeuler_ray = _extract_ray_pins(dockerfile_texts[openeuler_rel], openeuler_rel)
+    _require(
+        ubuntu_ray == openeuler_ray,
+        f"ray pins must match between {ubuntu_rel} ({ubuntu_ray}) and {openeuler_rel} ({openeuler_ray})",
+    )
+
+    _require(
+        dockerfile_globs[ubuntu_rel] == dockerfile_globs[openeuler_rel],
+        f"patch hook globs must match between {ubuntu_rel} ({sorted(dockerfile_globs[ubuntu_rel])}) and {openeuler_rel} ({sorted(dockerfile_globs[openeuler_rel])})",
+    )
+    _require(
+        dockerfile_explicit[ubuntu_rel] == dockerfile_explicit[openeuler_rel],
+        f"explicit patch references must match between {ubuntu_rel} ({sorted(dockerfile_explicit[ubuntu_rel])}) and {openeuler_rel} ({sorted(dockerfile_explicit[openeuler_rel])})",
+    )
+
+
+def _validate_vllm_fastokens_parity(dockerfile_texts: dict[str, str]) -> None:
+    pins = {
+        rel: _extract_fastokens_pin(dockerfile_texts[rel], rel)
+        for rel in VLLM_FASTOKENS_DOCKERFILES
+    }
+    _require(
+        len(set(pins.values())) == 1,
+        f"fastokens pins across all 4 vLLM Dockerfiles must match, found {pins}",
+    )
 
 
 def _validate_companion_arg(
@@ -1768,79 +2132,96 @@ def _validate_dockerfiles_and_patches(
     proposal_path: str | None = None,
 ) -> None:
     lmcache_pins: set[str] = set()
-    dockerfile_globs: dict[tuple[str, str], set[str]] = {}
-    dockerfile_explicit: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    dockerfile_texts: dict[str, str] = {}
+    dockerfile_args: dict[str, dict[str, str]] = {}
+    dockerfile_globs: dict[str, set[str]] = {}
+    dockerfile_explicit: dict[str, set[tuple[str, str]]] = {}
 
     for sub_id in SUBSCRIPTIONS:
         backend, service = sub_id.split("/", 1)
-        rel = f"pack/{backend}/Dockerfile.{service}"
-        text = _read_regular_text(root, rel)
-        args = _parse_dockerfile_args(text)
-        for req_arg in REQUIRED_DOCKERFILE_ARGS[(backend, service)]:
-            _require(
-                bool(args.get(req_arg, "").strip()),
-                f"{rel} missing required non-empty ARG {req_arg}",
-            )
-
-        eng_arg_key = "VLLM_VERSION" if service == "vllm" else "SGLANG_VERSION"
-        df_eng_ver = _parse_bare_pep440(args[eng_arg_key], f"{rel} {eng_arg_key}")
-        _require(
-            not df_eng_ver.is_prerelease and not df_eng_ver.is_devrelease,
-            f"{rel} {eng_arg_key} must be stable: {args[eng_arg_key]!r}",
-        )
-
-        df_ascend_ver: Version | None = None
-        df_base_plug_ver: Version | None = None
-        if sub_id == "cann/vllm":
-            if args.get("VLLM_ASCEND_VERSION", "").strip():
-                df_ascend_ver = _parse_bare_pep440(
-                    args["VLLM_ASCEND_VERSION"],
-                    f"{rel} VLLM_ASCEND_VERSION",
-                )
-            df_base_plug_ver = _extract_cann_base_plugin_version(
-                args["CANN_BASE_IMAGE"],
-                rel,
-            )
-
-        for arg_key, arg_val in args.items():
-            _validate_companion_arg(arg_key, arg_val, rel, prerelease_packages)
-
-        if subs[sub_id]["status"] == "ready":
-            expected_eng = Version(str(subs[sub_id]["engine_version"]))
-            _require(
-                df_eng_ver == expected_eng,
-                f"{rel} {eng_arg_key} ({df_eng_ver}) does not match ready {sub_id} engine_version ({expected_eng})",
-            )
-            if sub_id == "cann/vllm":
-                expected_plug = Version(str(subs[sub_id]["plugin_version"]))
+        for rel in _subscription_dockerfiles(backend, service):
+            text = _read_regular_text(root, rel)
+            args = _parse_dockerfile_args(text, label=rel)
+            dockerfile_texts[rel] = text
+            dockerfile_args[rel] = args
+            for req_arg in REQUIRED_DOCKERFILE_ARGS[(backend, service)]:
                 _require(
-                    df_base_plug_ver == expected_plug,
-                    f"{rel} CANN_BASE_IMAGE tag ({df_base_plug_ver}) does not match ready cann/vllm plugin_version ({expected_plug})",
+                    bool(args.get(req_arg, "").strip()),
+                    f"{rel} missing required non-empty ARG {req_arg}",
                 )
-                if df_ascend_ver is not None:
-                    _require(
-                        df_ascend_ver == expected_plug,
-                        f"{rel} VLLM_ASCEND_VERSION ({df_ascend_ver}) does not match ready cann/vllm plugin_version ({expected_plug})",
-                    )
 
-        if backend in {"cuda", "rocm"}:
-            pin = args.get(f"{service.upper()}_LMCACHE_VERSION", "").strip()
-            if pin:
-                lmcache_pins.add(pin)
-        globs, explicit = _collect_patch_refs(text)
-        for subdir, filename in explicit:
-            patch_rel = f"pack/{backend}/patches/{subdir}/{filename}"
-            patch_path = _safe_path(root, patch_rel)
+            eng_arg_key = "VLLM_VERSION" if service == "vllm" else "SGLANG_VERSION"
+            df_eng_ver = _parse_bare_pep440(args[eng_arg_key], f"{rel} {eng_arg_key}")
             _require(
-                patch_path.is_file(),
-                f"{rel} references missing patch: {patch_rel}",
+                not df_eng_ver.is_prerelease and not df_eng_ver.is_devrelease,
+                f"{rel} {eng_arg_key} must be stable: {args[eng_arg_key]!r}",
             )
-            _require(
-                bool(patch_path.read_text(encoding="utf-8").strip()),
-                f"{rel} references empty patch: {patch_rel}",
-            )
-        dockerfile_globs[(backend, service)] = globs
-        dockerfile_explicit[(backend, service)] = explicit
+
+            df_ascend_ver: Version | None = None
+            df_base_plug_ver: Version | None = None
+            if sub_id == "cann/vllm":
+                if args.get("VLLM_ASCEND_VERSION", "").strip():
+                    df_ascend_ver = _parse_bare_pep440(
+                        args["VLLM_ASCEND_VERSION"],
+                        f"{rel} VLLM_ASCEND_VERSION",
+                    )
+                df_base_plug_ver = _extract_cann_base_plugin_version(
+                    args["CANN_BASE_IMAGE"],
+                    rel,
+                )
+
+            for arg_key, arg_val in args.items():
+                _validate_companion_arg(arg_key, arg_val, rel, prerelease_packages)
+
+            if subs[sub_id]["status"] == "ready":
+                expected_eng = Version(str(subs[sub_id]["engine_version"]))
+                _require(
+                    df_eng_ver == expected_eng,
+                    f"{rel} {eng_arg_key} ({df_eng_ver}) does not match ready {sub_id} engine_version ({expected_eng})",
+                )
+                if sub_id == "cann/vllm":
+                    expected_plug = Version(str(subs[sub_id]["plugin_version"]))
+                    _require(
+                        df_base_plug_ver == expected_plug,
+                        f"{rel} CANN_BASE_IMAGE tag ({df_base_plug_ver}) does not match ready cann/vllm plugin_version ({expected_plug})",
+                    )
+                    if df_ascend_ver is not None:
+                        _require(
+                            df_ascend_ver == expected_plug,
+                            f"{rel} VLLM_ASCEND_VERSION ({df_ascend_ver}) does not match ready cann/vllm plugin_version ({expected_plug})",
+                        )
+
+            if backend in {"cuda", "rocm"}:
+                pin = args.get(f"{service.upper()}_LMCACHE_VERSION", "").strip()
+                if pin:
+                    lmcache_pins.add(pin)
+            globs, explicit = _collect_patch_refs(text)
+            for subdir, filename in explicit:
+                patch_rel = f"pack/{backend}/patches/{subdir}/{filename}"
+                patch_path = _safe_path(root, patch_rel)
+                _require(
+                    patch_path.is_file(),
+                    f"{rel} references missing patch: {patch_rel}",
+                )
+                _require(
+                    bool(patch_path.read_text(encoding="utf-8").strip()),
+                    f"{rel} references empty patch: {patch_rel}",
+                )
+            dockerfile_globs[rel] = globs
+            dockerfile_explicit[rel] = explicit
+
+    _validate_cann_openeuler_dockerfile(
+        dockerfile_texts[CANN_VLLM_OPENEULER_DOCKERFILE],
+        dockerfile_args[CANN_VLLM_OPENEULER_DOCKERFILE],
+    )
+    _validate_cann_vllm_parity(
+        dockerfile_texts,
+        dockerfile_args,
+        dockerfile_globs,
+        dockerfile_explicit,
+    )
+    _validate_vllm_fastokens_parity(dockerfile_texts)
+    _validate_cann_vllm_os_policy(rules, dockerfile_args)
 
     for rule in rules:
         backend = str(rule["backend"])
@@ -1921,8 +2302,8 @@ def _validate_dockerfiles_and_patches(
             f"missing synced backend directory: {backend_root_rel}",
         )
         allowed_dockerfiles = {
-            f"pack/{backend}/Dockerfile.vllm",
-            f"pack/{backend}/Dockerfile.sglang",
+            *_subscription_dockerfiles(backend, "vllm"),
+            *_subscription_dockerfiles(backend, "sglang"),
         }
         for entry in sorted(backend_root.rglob("*")):
             rel = entry.relative_to(root).as_posix()
@@ -1968,12 +2349,13 @@ def _validate_dockerfiles_and_patches(
                 owner_service is not None,
                 f"unreferenced patch subdirectory: {rel}",
             )
-            globs = dockerfile_globs[(backend, owner_service)]
-            explicit = dockerfile_explicit[(backend, owner_service)]
-            _require(
-                subdir in globs or (subdir, filename) in explicit,
-                f"unreferenced patch file (not hooked in pack/{backend}/Dockerfile.{owner_service}): {rel}",
-            )
+            for owner_rel in _subscription_dockerfiles(backend, owner_service):
+                globs = dockerfile_globs[owner_rel]
+                explicit = dockerfile_explicit[owner_rel]
+                _require(
+                    subdir in globs or (subdir, filename) in explicit,
+                    f"unreferenced patch file (not hooked in {owner_rel}): {rel}",
+                )
 
 
 def _canonical_variant(backend: str, variant: str) -> str:
@@ -2133,22 +2515,29 @@ def _validate_pack_scripts(root: Path, rules: list[dict[str, object]]) -> None:
     )
     bash_bin = shutil.which("bash") or "/bin/bash"
 
-    pairs: list[tuple[str, str]] = []
-    seen_pairs: set[tuple[str, str]] = set()
+    triples: list[tuple[str, str, str]] = []
+    seen_triples: set[tuple[str, str, str]] = set()
     for rule in rules:
         backend = str(rule["backend"])
+        raw_flavor = rule.get("flavor")
+        flavor = str(raw_flavor) if isinstance(raw_flavor, str) else ""
         services = rule["services"]
         if not isinstance(services, list):
             continue
         for service in services:
-            pair = (backend, str(service))
-            if pair not in seen_pairs:
-                seen_pairs.add(pair)
-                pairs.append(pair)
+            triple = (backend, str(service), flavor)
+            if triple not in seen_triples:
+                seen_triples.add(triple)
+                triples.append(triple)
 
-    for backend, service in pairs:
+    for backend, service, flavor in triples:
+        cmd = [bash_bin, str(resolve_script), str(root / "pack"), backend, service]
+        label = f"{backend}/{service}"
+        if flavor:
+            cmd.extend(["", flavor])
+            label = f"{backend}/{service} (flavor={flavor})"
         res = subprocess.run(  # noqa: S603 - fixed repository resolver script.
-            [bash_bin, str(resolve_script), str(root / "pack"), backend, service],
+            cmd,
             cwd=root,
             text=True,
             capture_output=True,
@@ -2157,12 +2546,12 @@ def _validate_pack_scripts(root: Path, rules: list[dict[str, object]]) -> None:
         )
         _require(
             res.returncode == 0,
-            f"pack/resolve_dockerfile.sh failed for {backend}/{service}: {res.stderr.strip() or res.stdout.strip()}",
+            f"pack/resolve_dockerfile.sh failed for {label}: {res.stderr.strip() or res.stdout.strip()}",
         )
         resolved_out = res.stdout.strip()
         _require(
             bool(resolved_out),
-            f"pack/resolve_dockerfile.sh returned empty output for {backend}/{service}",
+            f"pack/resolve_dockerfile.sh returned empty output for {label}",
         )
         resolved_path = Path(resolved_out)
         if not resolved_path.is_absolute():
@@ -2170,7 +2559,7 @@ def _validate_pack_scripts(root: Path, rules: list[dict[str, object]]) -> None:
         resolved_abs = resolved_path.resolve()
         _require(
             resolved_abs.is_relative_to(root) and resolved_abs.is_file(),
-            f"pack/resolve_dockerfile.sh resolved missing file for {backend}/{service}: {resolved_out}",
+            f"pack/resolve_dockerfile.sh resolved missing file for {label}: {resolved_out}",
         )
 
     if shutil.which("yq") and shutil.which("jq"):
@@ -2520,17 +2909,27 @@ def _validate_cann_hixl_pairing(root: Path) -> None:
     Mooncake import. The build stage is the layer that owns both files, so
     the gate lives in the Dockerfile and this check only pins it in place.
     """
-    rel = "pack/cann/Dockerfile.vllm"
-    text = _read_regular_text(root, rel)
-    if "VLLM_HIXL_COMMIT" not in text:
+    cann_vllm_rels = _subscription_dockerfiles("cann", "vllm")
+    active_texts = {
+        rel: _strip_shell_comments(_read_regular_text(root, rel))
+        for rel in cann_vllm_rels
+    }
+    has_hixl = {rel: "VLLM_HIXL_COMMIT" in text for rel, text in active_texts.items()}
+    if not any(has_hixl.values()):
         return
-    _require(
-        "libllm_datadist" in text and "HIXL_DATADIST_MISMATCH" in text,
-        f"{rel} replaces the hixl host library (VLLM_HIXL_COMMIT) but carries no "
-        "symbol-pairing gate (libllm_datadist + HIXL_DATADIST_MISMATCH): a pin "
-        "older than the base image's CANN build would ship a library missing "
-        "symbols the image's datadist needs",
-    )
+    for rel, text in active_texts.items():
+        _require(
+            has_hixl[rel],
+            f"{rel} must declare VLLM_HIXL_COMMIT and carry the HIXL symbol-pairing "
+            "gate in lockstep with sibling cann/vllm recipes",
+        )
+        _require(
+            "libllm_datadist" in text and "HIXL_DATADIST_MISMATCH" in text,
+            f"{rel} replaces the hixl host library (VLLM_HIXL_COMMIT) but carries no "
+            "symbol-pairing gate (libllm_datadist + HIXL_DATADIST_MISMATCH): a pin "
+            "older than the base image's CANN build would ship a library missing "
+            "symbols the image's datadist needs",
+        )
 
 
 _ROUTER_INSTALL_MARKER = "vllm-router=="
@@ -2644,34 +3043,41 @@ def _validate_router_reconciliation(root: Path) -> None:
     if base_dir is None:
         return
 
-    newly_ships_router: set[str] = set()
+    newly_ships_router: dict[str, list[str]] = {}
     for sub_id in SUBSCRIPTIONS:
         backend, service = sub_id.split("/", 1)
         if service != "vllm":
             continue
-        rel = f"pack/{backend}/Dockerfile.{service}"
-        candidate_text = _read_regular_text(root, rel)
-        base_file = base_dir / rel
-        base_text = base_file.read_text(encoding="utf-8") if base_file.is_file() else ""
-        if (
-            _ROUTER_INSTALL_MARKER not in base_text
-            and _ROUTER_INSTALL_MARKER in candidate_text
-        ):
-            newly_ships_router.add(backend)
+        rels = _subscription_dockerfiles(backend, service)
+        base_had_router = any(
+            _ROUTER_INSTALL_MARKER
+            in _strip_shell_comments((base_dir / rel).read_text(encoding="utf-8"))
+            for rel in rels
+            if (base_dir / rel).is_file()
+        )
+        candidate_router_rels = [
+            rel
+            for rel in rels
+            if _ROUTER_INSTALL_MARKER
+            in _strip_shell_comments(_read_regular_text(root, rel))
+        ]
+        if not base_had_router and candidate_router_rels:
+            newly_ships_router[backend] = candidate_router_rels
     if not newly_ships_router:
         return
 
     built = _matrix_vllm_lines(root, "pack/matrix.yaml")
     patched = _post_operation_router_lines(root)
     published = _published_vllm_lines(root)
-    for backend in sorted(newly_ships_router):
+    for backend, triggering_rels in sorted(newly_ships_router.items()):
+        recipe_label = ", ".join(triggering_rels)
         for line_backend, version in sorted(published):
             if line_backend != backend:
                 continue
             if (backend, version) in built or (backend, version) in patched:
                 continue
             msg = (
-                f"pack/{backend}/Dockerfile.vllm newly installs vllm-router, but "
+                f"{recipe_label} newly installs vllm-router, but "
                 f"published non-deprecated line {backend}/vllm {version} is neither "
                 "built by pack/matrix.yaml, patched by a post operation that "
                 "installs the router, nor marked deprecated in "

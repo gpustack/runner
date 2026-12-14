@@ -75,3 +75,4 @@ refresh their existing catalog rows. If selected again, they use central collect
 - [x] 2026-11-24: Upgrade `vllm-router` to 0.1.17 for vLLM 0.30.0 of CANN 9.2 released images.
 - [x] 2026-12-09: Remove the stale `num_scheduled_tokens_compressed_list` unpack line from the vLLM-Omni NPU runners of vLLM 0.30.0 CANN 9.1/9.2 released images.
 - [x] 2026-12-09: Upgrade `vllm-ascend` to 0.30.0.post2 (KV Pool hybrids to 1.3.1, declared `ml_dtypes`) for vLLM 0.30.0 of CANN 9.1/9.2 released images.
+- [ ] 2026-12-13: Rebuild vLLM 0.30.0 (vllm-ascend 0.30.0.post2) and 0.32.0 (vllm-ascend 0.32.0rc1) for CANN 9.2 950 (A5) on openEuler 24.03 base images.

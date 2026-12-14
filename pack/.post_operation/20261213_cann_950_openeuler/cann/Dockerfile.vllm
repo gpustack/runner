@@ -1,0 +1,481 @@
+ARG PYTHON_VERSION=3.12
+ARG CMAKE_MAX_JOBS
+ARG CANN_VERSION=9.2.1
+ARG CANN_ARCHS=950
+ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.30.0.post2-a5-openeuler
+ARG VLLM_VERSION=0.30.0
+ARG VLLM_TORCH_VERSION=2.10.0
+ARG VLLM_LMCACHE_VERSION=
+ARG VLLM_LMCACHE_ASCEND_VERSION=
+ARG VLLM_MOONCAKE_VERSION=0.3.11.post1
+ARG VLLM_ROUTER_VERSION=0.1.17
+## CANN 9.2.1 HIXL channel ids must survive a PD peer process restart, so the
+## host library is rebuilt from source on the 9.2 release line and verified
+## against the image's libllm_datadist.so before finishing the build.
+ARG VLLM_HIXL_COMMIT=60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a
+
+FROM ${CANN_BASE_IMAGE} AS vllm-build
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG TARGETPLATFORM
+ARG TARGETOS
+ARG TARGETARCH
+
+## Install Tools
+
+ENV LANG='en_US.UTF-8' \
+    LANGUAGE='en_US:en' \
+    LC_ALL='en_US.UTF-8'
+
+RUN <<EOF
+    # Tools
+    # Note: tini, aria2, git-lfs, and ifstat are absent from openEuler 24.03-LTS repos.
+    # Unused diagnostic tools (aria2, git-lfs, ifstat) are omitted; tini is installed below.
+
+    dnf install -y --setopt=install_weak_deps=False \
+        ca-certificates gcc gcc-c++ binutils bash openssl \
+        curl wget git unzip xz tar patch which \
+        tzdata glibc-all-langpacks glibc-locale-source \
+        iproute iputils net-tools bind-utils pciutils ipmitool \
+        rdma-core librdmacm-utils infiniband-diags \
+        procps-ng sysstat htop vim-minimal jq bc tree
+
+    # Update locale
+    localedef -i en_US -c -f UTF-8 en_US.UTF-8
+
+    # Update timezone
+    rm -f /etc/localtime \
+        && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
+        && echo "Asia/Shanghai" > /etc/timezone
+
+    # Install SHA-256-verified tini v0.19.0
+    case "${TARGETARCH}" in
+        amd64) TINI_SHA256="93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c" ;;
+        arm64) TINI_SHA256="07952557df20bfd2a95f9bef198b445e006171969499a1d361bd9e6f8e5e0e81" ;;
+        *)
+            echo "[ERROR]: Unsupported TARGETARCH '${TARGETARCH}' for tini installation" >&2
+            exit 1
+            ;;
+    esac
+    curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
+        -o /tmp/tini \
+        "https://github.com/krallin/tini/releases/download/v0.19.0/tini-${TARGETARCH}"
+    printf '%s  %s\n' "${TINI_SHA256}" /tmp/tini | sha256sum -c -
+    mv /tmp/tini /usr/bin/tini
+    chmod 0755 /usr/bin/tini
+
+    # Cleanup
+    dnf clean all \
+        && rm -rf /var/cache/dnf \
+        && rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Prepare C Buildkit
+
+RUN <<EOF
+    # C Buildkit
+
+    dnf install -y --setopt=install_weak_deps=False \
+        ffmpeg libjpeg-turbo-devel libpng-devel libtiff-devel libwebp-devel \
+        numactl numactl-devel jemalloc \
+        cmake make ninja-build pkgconf ccache
+
+    # Verify openEuler jemalloc path before runtime preload depends on it.
+    if [[ ! -f /usr/lib64/libjemalloc.so.2 ]]; then
+        echo "[ERROR]: Expected /usr/lib64/libjemalloc.so.2 not found after jemalloc install" >&2
+        exit 1
+    fi
+
+    # Cleanup
+    dnf clean all \
+        && rm -rf /var/cache/dnf \
+        && rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Prepare Python
+
+ARG PYTHON_VERSION
+
+ENV PYTHON_VERSION=${PYTHON_VERSION}
+
+RUN <<EOF
+    # Python
+    # Keep python and python3 bound to the same environment so dependency collection
+    # (SELECT_INTERPRETER) never sees ambiguous interpreters on PATH.
+
+    py3_bin="$(command -v python3 || true)"
+    if [[ -z "${py3_bin}" ]]; then
+        echo "[ERROR]: python3 not found on PATH" >&2
+        exit 1
+    fi
+    py3_dir="$(dirname "${py3_bin}")"
+    if [[ ! -e "${py3_dir}/python" && ! -L "${py3_dir}/python" ]]; then
+        ln -s python3 "${py3_dir}/python"
+        hash -r
+    fi
+
+    py_bin="$(command -v python || true)"
+    if [[ -z "${py_bin}" ]]; then
+        echo "[ERROR]: python not found on PATH" >&2
+        exit 1
+    fi
+    py_id="$("${py_bin}" -B -c 'import json, sys, sysconfig; print(json.dumps([sys.prefix, sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')"
+    py3_id="$("${py3_bin}" -B -c 'import json, sys, sysconfig; print(json.dumps([sys.prefix, sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')"
+    if [[ "${py_id}" != "${py3_id}" ]]; then
+        echo "[ERROR]: Python interpreter mismatch between ${py_bin} (${py_id}) and ${py3_bin} (${py3_id})" >&2
+        exit 1
+    fi
+EOF
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+## Prepare Python Buildkit
+
+RUN <<EOF
+    # Buildkit
+
+    cat <<EOT >/tmp/requirements.txt
+build
+uv
+EOT
+    pip install -r /tmp/requirements.txt
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Prepare Envs
+
+ARG CANN_VERSION
+ARG CANN_ARCHS
+
+ENV CANN_HOME="/usr/local/Ascend" \
+    CANN_VERSION=${CANN_VERSION} \
+    CANN_ARCHS=${CANN_ARCHS}
+
+ENV UV_SYSTEM_PYTHON=1 \
+    UV_PRERELEASE=allow \
+    UV_SKIP_WHEEL_FILENAME_CHECK=1 \
+    UV_NO_CACHE=1 \
+    UV_HTTP_TIMEOUT=500 \
+    UV_INDEX_STRATEGY="unsafe-best-match"
+
+ARG VLLM_VERSION
+ARG VLLM_TORCH_VERSION
+
+ENV VLLM_VERSION=${VLLM_VERSION} \
+    VLLM_TORCH_VERSION=${VLLM_TORCH_VERSION}
+
+
+FROM vllm-build AS vllm-build-hixl
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG CMAKE_MAX_JOBS
+ARG VLLM_HIXL_COMMIT
+
+RUN --mount=type=bind,target=/workspace,rw <<EOF
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh
+
+    # 310P does not install Mooncake and does not need its HIXL patch.
+    mkdir -p /output
+    if [[ "${CANN_ARCHS}" == "310p" ]]; then
+        exit 0
+    fi
+
+    # Only rebuild the host library; keep CANN device kernels and other libraries.
+    mkdir -p /tmp/hixl/third_party/cann-cmake
+    curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
+        "https://codeload.github.com/hicann/hixl/tar.gz/${VLLM_HIXL_COMMIT}" \
+        | tar -xz --strip-components=1 -C /tmp/hixl
+    curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
+        https://codeload.github.com/hicann/cmake/tar.gz/3c4a9da4a0e81faa47dcc1c8e11db63ec7ff6231 \
+        | tar -xz --strip-components=1 -C /tmp/hixl/third_party/cann-cmake
+    cd /tmp/hixl
+    for f in /workspace/patches/hixl/*.patch; do
+        patch --batch --fuzz=0 -p1 < "$f"
+    done
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DHIXL_BUILD_HOST_ONLY=ON \
+        -DCANN_3RD_LIB_PATH=/tmp/hixl/third_party \
+        -DASCEND_INSTALL_PATH="${ASCEND_HOME_PATH}"
+    cmake --build build --target cann_hixl -j "${CMAKE_MAX_JOBS:-8}"
+    cp build/src/hixl/libcann_hixl.so /output/libcann_hixl.so
+EOF
+
+
+FROM vllm-build AS vllm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+ARG TARGETPLATFORM
+ARG TARGETOS
+ARG TARGETARCH
+
+COPY --from=vllm-build-hixl /output/ /tmp/hixl-host/
+RUN <<EOF
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh
+    if [[ "${CANN_ARCHS}" == "310p" ]]; then
+        rm -rf /tmp/hixl-host
+        exit 0
+    fi
+
+    # Fail closed if the rebuilt host library or CANN target libraries are missing
+    # so the symbol-pairing gate below can never be silently skipped.
+    if [[ ! -f /tmp/hixl-host/libcann_hixl.so ]]; then
+        echo "[ERROR]: Rebuilt HIXL host library missing at /tmp/hixl-host/libcann_hixl.so" >&2
+        exit 1
+    fi
+    if [[ -z "${ASCEND_HOME_PATH:-}" ]]; then
+        echo "[ERROR]: ASCEND_HOME_PATH is unset after sourcing CANN set_env.sh" >&2
+        exit 1
+    fi
+    hixl_host="$(readlink -f "${ASCEND_HOME_PATH}/lib64/libcann_hixl.so" || true)"
+    if [[ -z "${hixl_host}" || ! -f "${hixl_host}" ]]; then
+        echo "[ERROR]: Target HIXL host library missing at ${ASCEND_HOME_PATH}/lib64/libcann_hixl.so" >&2
+        exit 1
+    fi
+    datadist="$(find "${ASCEND_HOME_PATH}" -name libllm_datadist.so -print -quit)"
+    if [[ -z "${datadist}" || ! -f "${datadist}" ]]; then
+        echo "[ERROR]: libllm_datadist.so missing under ${ASCEND_HOME_PATH}" >&2
+        exit 1
+    fi
+
+    install -m 0644 /tmp/hixl-host/libcann_hixl.so "${hixl_host}"
+    rm -rf /tmp/hixl-host
+
+    # Pair the host library with the image's datadist: every hixl symbol
+    # libllm_datadist.so leaves undefined must be defined by the installed
+    # libcann_hixl.so.
+    missing="$(comm -23 \
+        <(nm -D --undefined-only "${datadist}" | awk '{print $NF}' | grep '4hixl' | sort -u) \
+        <(nm -D --defined-only "${hixl_host}" | awk '{print $NF}' | sort -u))"
+    if [[ -n "${missing}" ]]; then
+        echo "HIXL_DATADIST_MISMATCH: ${hixl_host} lacks symbols ${datadist} needs:" >&2
+        printf '%s\n' "${missing}" >&2
+        exit 1
+    fi
+EOF
+
+## Install vLLM Router
+
+ARG VLLM_ROUTER_VERSION
+
+RUN <<EOF
+    # vLLM Router
+
+    uv pip install \
+        vllm-router==${VLLM_ROUTER_VERSION}
+
+    command -v vllm-router >/dev/null
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Install Ray
+
+RUN <<EOF
+    # Ray
+
+    # Install Ray Client and Default
+    cat <<EOT >/tmp/requirements.txt
+ray[client]>=2.47.1,<=2.48.0
+ray[default]>=2.47.1,<=2.48.0
+EOT
+    uv pip install \
+        -r /tmp/requirements.txt
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Install LMCache
+
+ARG VLLM_LMCACHE_VERSION
+ARG VLLM_LMCACHE_ASCEND_VERSION
+
+RUN <<EOF
+    # LMCache
+
+    if [[ "${CANN_ARCHS}" == "310p" ]]; then
+        echo "Skipping LMCache installation for ${CANN_ARCHS}..."
+        exit 0
+    fi
+    if [[ -z "${VLLM_LMCACHE_VERSION}" || -z "${VLLM_LMCACHE_ASCEND_VERSION}" ]]; then
+        echo "LMCache disabled: VLLM_LMCACHE_VERSION/VLLM_LMCACHE_ASCEND_VERSION unset..."
+        exit 0
+    fi
+
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
+    source /usr/local/Ascend/nnal/atb/set_env.sh
+
+    CMAKE_MAX_JOBS="${CMAKE_MAX_JOBS}"
+    if [[ -z "${CMAKE_MAX_JOBS}" ]]; then
+        CMAKE_MAX_JOBS="$(( $(nproc) / 2 ))"
+    fi
+    if (( $(echo "${CMAKE_MAX_JOBS} < 4" | bc -l) )); then
+        CMAKE_MAX_JOBS="4"
+    fi
+    export MAX_JOBS="${CMAKE_MAX_JOBS}"
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${CANN_HOME}/ascend-toolkit/latest/$(uname -i)-linux/devlib"
+    if [[ "${CANN_ARCHS}" == "a3" ]]; then
+        export SOC_VERSION="Ascend910_9382"
+    elif [[ "${CANN_ARCHS}" == "310p" ]]; then
+        export SOC_VERSION="Ascend310P3"
+    else
+        export SOC_VERSION="Ascend910B3"
+    fi
+    echo "Building LMCache with the following environment variables:"
+    env
+
+    # Install LMCache
+    NO_CUDA_EXT=1 pip install lmcache==${VLLM_LMCACHE_VERSION}
+
+    # Install LMCache Ascend
+    git -C /tmp clone --recursive --shallow-submodules \
+        --depth 1 --branch v${VLLM_LMCACHE_ASCEND_VERSION} --single-branch \
+        https://github.com/LMCache/LMCache-Ascend.git lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
+    uv pip install --no-build-isolation \
+        /tmp/lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Install MoonCake
+
+ARG VLLM_MOONCAKE_VERSION
+
+RUN <<EOF
+    # MoonCake
+
+    if [[ "${CANN_ARCHS}" == "310p" ]]; then
+        echo "Skipping MoonCake installation for ${CANN_ARCHS}..."
+        exit 0
+    fi
+
+    # Install
+    uv pip install \
+        mooncake-transfer-engine-npu==${VLLM_MOONCAKE_VERSION}
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Postprocess
+
+ARG VLLM_LMCACHE_VERSION
+
+RUN <<EOF
+    # Postprocess
+
+    if [[ ! -f /usr/lib64/libjemalloc.so.2 ]]; then
+        echo "[ERROR]: Expected /usr/lib64/libjemalloc.so.2 not found for vllm wrapper LD_PRELOAD" >&2
+        exit 1
+    fi
+
+    # Hijack executable path
+    PYTHON_LIB_PREFIX=$(python3 -c "import sys; print(sys.base_prefix);")
+    mv ${PYTHON_LIB_PREFIX}/bin/vllm ${PYTHON_LIB_PREFIX}/bin/vllm_
+    cat <<EOT >${PYTHON_LIB_PREFIX}/bin/vllm
+#!/usr/bin/bash
+
+source \${CANN_HOME}/ascend-toolkit/set_env.sh
+source \${CANN_HOME}/nnal/atb/set_env.sh
+
+export LD_LIBRARY_PATH=${PYTHON_LIB_PREFIX}/lib:${PYTHON_LIB_PREFIX}/lib64:\${LD_LIBRARY_PATH}
+export LD_PRELOAD=/usr/lib64/libjemalloc.so.2:\${LD_PRELOAD}
+
+exec \${BASH_SOURCE[0]}_ "\$@"
+EOT
+    chmod a+x ${PYTHON_LIB_PREFIX}/bin/vllm
+
+    # Review
+    PKGS="--package vllm --package vllm-ascend --package torch --package torch-npu --package triton-ascend --package ray"
+    if [[ -n "${VLLM_LMCACHE_VERSION}" ]]; then
+        PKGS="${PKGS} --package lmcache --package lmcache-ascend"
+    fi
+    # shellcheck disable=SC2086
+    uv pip tree ${PKGS}
+EOF
+
+## Patch
+
+RUN --mount=type=bind,target=/workspace,rw <<EOF
+    # Patch
+
+    tree -hs /workspace/patches
+    vllm_patch_dir="/workspace/patches/vllm/${VLLM_VERSION}"
+    if [[ ! -d "${vllm_patch_dir}" ]]; then
+        echo "[ERROR]: Missing vLLM patch directory: ${vllm_patch_dir}" >&2
+        exit 1
+    fi
+    shopt -s nullglob
+    vllm_patches=("${vllm_patch_dir}"/*.patch)
+    if [[ "${#vllm_patches[@]}" -eq 0 ]]; then
+        echo "[ERROR]: No vLLM patches found in ${vllm_patch_dir}" >&2
+        exit 1
+    fi
+    pushd /vllm-workspace/vllm
+    for f in "${vllm_patches[@]}"; do
+        patch --batch --fuzz=0 -p1 < "$f"
+    done
+    popd
+
+    ascend_patches=(/workspace/patches/vllm_ascend/*.patch)
+    if [[ "${#ascend_patches[@]}" -eq 0 ]]; then
+        echo "[ERROR]: No vllm-ascend patches found in /workspace/patches/vllm_ascend" >&2
+        exit 1
+    fi
+    pushd /vllm-workspace/vllm-ascend
+    for f in "${ascend_patches[@]}"; do
+        patch --batch --fuzz=0 -p1 < "$f"
+    done
+    popd
+EOF
+
+## Dependencies
+
+RUN <<EOF
+    # Dependencies
+
+    # Install
+    cat <<EOT >/tmp/requirements.txt
+# audio extras
+librosa
+soundfile
+mistral_common[audio]
+
+# tokenizer extras
+fastokens==0.2.0
+EOT
+    uv pip install \
+        -r /tmp/requirements.txt
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Entrypoint
+
+ENV RAY_EXPERIMENTAL_NOSET_ASCEND_RT_VISIBLE_DEVICES=1 \
+    TASK_QUEUE_ENABLE=1 \
+    OMP_NUM_THREADS=1 \
+    CPU_AFFINITY_CONF=1 \
+    PYTORCH_NPU_ALLOC_CONF="expandable_segments:True" \
+    SAFETENSORS_FAST_GPU=1 \
+    RUNAI_STREAMER_MEMORY_LIMIT=0 \
+    RUNAI_STREAMER_LOG_TO_STDERR=1 \
+    RUNAI_STREAMER_LOG_LEVEL=INFO
+
+WORKDIR /
+ENTRYPOINT [ "tini", "--" ]
