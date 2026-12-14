@@ -662,6 +662,45 @@ def test_flavored_expansion_freezes_deterministically_across_workspaces(tmp_path
     }
 
 
+def test_expand_matrix_blocks_shell_injection_while_preserving_arg_refs(tmp_path):
+    canary = tmp_path / "pwned"
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cuda",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    f"INJECT_SUB=$(touch {canary})",
+                    f"INJECT_BT=`touch {canary}`",
+                    "INJECT_AT_P=${INJECT_SUB@P}",
+                    f"INJECT_FALLBACK=${{UNSET:-$(touch {canary})}}",
+                    'INJECT_QUOTE="hello"',
+                    r"INJECT_SLASH=a\b",
+                ],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        (
+            "ARG CUDA_VERSION=12.9.1\n"
+            "ARG BASE_VLLM_VERSION=0.34.0\n"
+            "ARG VLLM_VERSION=${BASE_VLLM_VERSION}\n"
+            "ARG VLLM_TORCH_CUDA_VERSION=${CUDA_VERSION}\n"
+        ),
+    )
+
+    result, expanded = _expand(pack, tmp_path, backend="cuda", service="vllm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not canary.exists()
+    assert len(expanded["build_jobs"]) == 1
+    assert expanded["build_jobs"][0]["tag"] == "cuda12.9-vllm0.34.0"
+
+
 @pytest.mark.parametrize(
     "backend,service",
     [("musa", "vllm"), ("musa", "sglang"), ("cuda", "voxbox"), ("cann", "mindie")],

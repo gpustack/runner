@@ -83,13 +83,36 @@ BUILD_JOBS="[]"
 for ((RULE_IDX = 0; RULE_IDX < RULE_COUNT; RULE_IDX++)); do
     RULE="$(printf '%s' "${RULES}" | jq -c --argjson idx "${RULE_IDX}" '.[$idx]')"
 
-    # Prepare safely double-quoted export statements in memory (no temp files on disk).
+    # Prepare shell-safe export statements in memory (no temp files on disk).
+    # Literal segments are quoted with jq @sh; only strict ${IDENT} references expand.
     SHARED_ENV_EXPORTS="$(printf '%s' "${RULE}" | jq -r '
+        def shell_arg_value:
+            if . == "" then @sh
+            else
+                [
+                    while(length > 0;
+                        if test("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
+                            sub("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"; "")
+                        elif test("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
+                            .[(match("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").offset):]
+                        else
+                            ""
+                        end
+                    )
+                    | if test("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
+                        "\"\(match("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").string)\""
+                      elif test("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
+                        .[:(match("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").offset)] | @sh
+                      else
+                        @sh
+                      end
+                ] | join("")
+            end;
         (.full_args + .args)
         | map(
-            if test("\\A[A-Za-z_][A-Za-z0-9_]*=.*\\z") then
-                capture("\\A(?<k>[A-Za-z_][A-Za-z0-9_]*)=(?<v>.*)\\z")
-                | "export \(.k)=\"\(.v | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | gsub("`"; "\\`") | gsub("\\$\\("; "\\$("))\""
+            if test("\\A[A-Za-z_][A-Za-z0-9_]*=.*\\z"; "m") then
+                capture("\\A(?<k>[A-Za-z_][A-Za-z0-9_]*)=(?<v>.*)\\z"; "m")
+                | "export \(.k)=\(.v | shell_arg_value)"
             else
                 error("Invalid build arg assignment: " + .)
             end
