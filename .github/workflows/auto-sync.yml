@@ -169,7 +169,7 @@ jobs:
           crane version
       - name: Run Loopwright
         id: loopwright
-        uses: gpustack/loopwright@edf522732a47bc27e4dd00765bb99cd5d1cea900 # v0.0.8
+        uses: gpustack/loopwright@da7e055bea83d19f8438082dd941297dd04096dc # v0.0.10
         with:
           taskpack-path: .auto-sync/taskpack.yaml
           mode: auto
