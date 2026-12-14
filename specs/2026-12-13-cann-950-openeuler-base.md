@@ -240,7 +240,7 @@ Key conventions:
       Acceptance: Adds `pack/.post_operation/20261213_cann_950_openeuler/` with `matrix.yaml`, openEuler `cann/Dockerfile.vllm`, and vendored patches (`hixl/001_channel_generation.patch`, `vllm_ascend/001_remote_host_port.patch`, `vllm/0.30.0/001_wrong_dp_ray.patch`, `vllm/0.32.0/001_wrong_dp_ray.patch`). Rebuilds `cann9.2-950-vllm0.30.0` (from `v0.30.0.post2-a5-openeuler`, `lmcache 0.4.4`, `lmcache-ascend 0.5.6`, `mooncake 0.3.11.post1`) and `cann9.2-950-vllm0.32.0` (from `v0.32.0rc1-a5-openeuler`, LMCache disabled, `mooncake 0.3.14`), both with CANN 9.2 HIXL (`60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a`), fail-closed HIXL pairing gate, `vllm-router==0.1.17`, `fastokens==0.2.0`, same-env Python assertion, and `/usr/lib64/libjemalloc.so.2`. Adds `prepared` support row `cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64` in `docs/support-records.md` and pending entry in `pack/.post_operation/README.md`. Sandbox test proves matrix expansion (4 jobs), `merge_runner.sh` in-place update without leaking `flavor`, and `promote_support.py` promotion.
       Verify: `uv run pytest tests/pack/test_cann_950_openeuler_post_op.py tests/pack/test_merge_runner.py tests/pack/test_promote_support.py`
 
-- [ ] **T4 · Auto-sync validator gates, instructions, and digest lock**
+- [x] **T4 · Auto-sync validator gates, instructions, and digest lock**
       Blocked by: T1, T2, T3
       Owns: `.auto-sync/checks/validate_candidate.py`, `.auto-sync/instructions.md`, `.auto-sync/digests.lock.json`, `tests/pack/test_validate_candidate.py`
       Gate: review

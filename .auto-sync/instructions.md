@@ -11,7 +11,7 @@ Subscribed combinations (6 total):
 - `cuda/sglang` (`pack/cuda/Dockerfile.sglang`)
 - `rocm/vllm` (`pack/rocm/Dockerfile.vllm`)
 - `rocm/sglang` (`pack/rocm/Dockerfile.sglang`)
-- `cann/vllm` (`pack/cann/Dockerfile.vllm`)
+- `cann/vllm` (`pack/cann/Dockerfile.vllm`, `pack/cann/Dockerfile.vllm.openeuler`)
 - `cann/sglang` (`pack/cann/Dockerfile.sglang`)
 
 Upstreams:
@@ -24,7 +24,7 @@ Writable scope (edit only these paths):
 - `pack/matrix.yaml`
 - `pack/cuda/Dockerfile.vllm`, `pack/cuda/Dockerfile.sglang`, `pack/cuda/patches/**`
 - `pack/rocm/Dockerfile.vllm`, `pack/rocm/Dockerfile.sglang`, `pack/rocm/patches/**`
-- `pack/cann/Dockerfile.vllm`, `pack/cann/Dockerfile.sglang`
+- `pack/cann/Dockerfile.vllm`, `pack/cann/Dockerfile.vllm.openeuler`, `pack/cann/Dockerfile.sglang`
 - `pack/cann/patches/vllm/**`, `pack/cann/patches/vllm_ascend/**`, `pack/cann/patches/vllm_omni/**`, `pack/cann/patches/sglang/**`
 - `docs/support-records.md`, `docs/supported-runners.md`, `README.md`
 
@@ -47,7 +47,7 @@ Workspace and tool path rules:
 - Select the lowest `(major, minor)` line strictly above the base, and select the highest eligible version within that line (including `.postN`).
 - Never skip ahead to a newer release line if the next line is blocked; record `blocked` with the missing compatibility evidence instead.
 - If an upstream release object is not marked `prerelease`, retains an `rc` tag name, and its tag shares its commit with a single stable git tag in the same release line, evaluate it at that stable tag.
-- CANN hardware variant aliases:
+- CANN hardware variant aliases (always use canonical lowercase values `950`, `a3`, `910b`, `310p` for `CANN_ARCHS` in `pack/matrix.yaml`):
   - `950`, `A5`, `950/A5` -> `950`
   - `A3`, `910C`, `A3/910C` -> `a3`
   - `910B` -> `910b`
@@ -63,7 +63,7 @@ Workspace and tool path rules:
   - Check **pinned runtime dependencies/extras** (e.g. `fastokens`, `RAY_VERSION` / `ray[...]`) against the selected upstream release tag across `pyproject.toml`, `requirements/*.txt`, **and runtime version guards in upstream source code** (for example `vllm/tokenizers/fastokens.py`'s `_MIN_FASTOKENS_VERSION` or similar optional-feature checks — do not assume `requirements/*.txt` lists optional-feature minimums).
   - Check **source-build pins** (e.g. `grpcio` / `grpcio-tools` in LMCache `--no-isolation` builds) against the selected companion tag's `pyproject.toml` `[build-system]` whenever that companion bumps.
   - Check **unpinned packages/extras** (e.g. `mistral_common[audio]`, `librosa`, `soundfile`, `onnxruntime*`, `petit-kernel`, `accelerate`, `bitsandbytes`) for new base-image overlaps or version-bound conflicts.
-  - Keep `fastokens` pinned to a stable release with prebuilt wheels for all target platforms and **identical across `pack/cuda/Dockerfile.vllm`, `pack/rocm/Dockerfile.vllm`, and `pack/cann/Dockerfile.vllm`** (when bumping `fastokens` for a newer vLLM line, update all three in lockstep after confirming the pinned CANN vLLM line remains satisfied). Mark the affected subscription `"blocked"` if required compatibility or wheel availability cannot be verified.
+  - Keep `fastokens` pinned to a stable release with prebuilt wheels for all target platforms and **identical across `pack/cuda/Dockerfile.vllm`, `pack/rocm/Dockerfile.vllm`, `pack/cann/Dockerfile.vllm`, and `pack/cann/Dockerfile.vllm.openeuler`** (when bumping `fastokens` for a newer vLLM line, update all four in lockstep after confirming the pinned CANN vLLM line remains satisfied). Mark the affected subscription `"blocked"` if required compatibility or wheel availability cannot be verified.
 
 ### `cuda/vllm` (`pack/cuda/Dockerfile.vllm`)
 - `VLLM_TORCH_VERSION` / `VLLM_TORCH_CUDA_VERSION`: match the Torch version the vLLM release pins for this CUDA base.
@@ -89,7 +89,8 @@ Workspace and tool path rules:
 - `SGLANG_TORCH_VERSION` / `SGLANG_TORCH_ROCM_VERSION`: match the Torch version the SGLang base image ships for this ROCm line.
 - `SGLANG_LMCACHE_VERSION`: built from source (`>= 0.4.6`); must support the new SGLang and stay **identical** to CUDA and vLLM LMCache pins (no MP wire handshake).
 
-### `cann/vllm` (`pack/cann/Dockerfile.vllm`)
+### `cann/vllm` (`pack/cann/Dockerfile.vllm`, `pack/cann/Dockerfile.vllm.openeuler`)
+- **Base OS split & lockstep parity**: Ascend `950` (`A5`) rules in `pack/matrix.yaml` MUST set `flavor: "openeuler"` and a `-a5-openeuler` `CANN_BASE_IMAGE` tag (built from `pack/cann/Dockerfile.vllm.openeuler`); non-950 variants (`a3`, `910b`, `310p`) MUST omit `flavor` and keep Ubuntu base images without `-openeuler` (built from `pack/cann/Dockerfile.vllm`). Update both Dockerfiles in lockstep (shared ARGs including `VLLM_OMNI_COMMIT`, `ray[client]`/`ray[default]`, `fastokens`, patch hooks, and HIXL pairing gate). If an upstream release lacks a verified multi-arch (`linux/amd64`, `linux/arm64`) `-a5-openeuler` base image, settle `cann/vllm` as `"blocked"` — NEVER fall back `950` to an Ubuntu `-a5` base image.
 - `VLLM_VERSION` / `CANN_BASE_IMAGE`: follow `vllm-project/vllm-ascend` releases; the base image and `VLLM_TORCH_VERSION` bound what the stable vLLM engine can be. Ascend base tags publish multi-platform manifest lists; verify `linux/amd64` and `linux/arm64` coverage (from upstream release/workflow metadata via `mcp__github__*`, or child manifest digests when `crane` is available locally) and never narrow matrix platforms without concrete evidence (set `"blocked"` if platform coverage is uncertain).
 - `VLLM_LMCACHE_VERSION` / `VLLM_LMCACHE_ASCEND_VERSION`: on CANN, companion packages follow their Ascend plugin's declared pairing anchor, never the reverse. `VLLM_LMCACHE_VERSION` MUST match the `LMCACHE_UPSTREAM_TAG` constant in `lmcache_ascend/__init__.py` of the selected `LMCache-Ascend` release (not a matching version number), and the pair must support the new vLLM KV connector; otherwise keep the old pair or disable LMCache — never mix lines.
 - `VLLM_MOONCAKE_VERSION`: must support the new vLLM KV connector; check `mooncake-transfer-engine` release notes.
