@@ -1,0 +1,862 @@
+"""Tests for the parameterized CANN 9.2 950 openEuler post operation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PACK_DIR = REPO_ROOT / "pack"
+POST_OP_NAME = "20261213_cann_950_openeuler"
+POST_OP_DIR = PACK_DIR / ".post_operation" / POST_OP_NAME
+POST_OP_MATRIX = POST_OP_DIR / "matrix.yaml"
+POST_OP_DOCKERFILE = POST_OP_DIR / "cann" / "Dockerfile.vllm"
+POST_OP_README = PACK_DIR / ".post_operation" / "README.md"
+SUPPORT_RECORDS = REPO_ROOT / "docs" / "support-records.md"
+DEPENDENCIES_FILE = PACK_DIR / "dependencies.json"
+
+FROM_RE = re.compile(r"^FROM\s+(\S+)\s+AS\s+(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _expand_post_op(
+    tmp_path: Path,
+    tag: str = "",
+) -> tuple[subprocess.CompletedProcess, dict]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    output = tmp_path / "github_output"
+    result = subprocess.run(  # noqa: S603
+        ["bash", str(PACK_DIR / "expand_matrix.sh")],  # noqa: S607
+        env={
+            **os.environ,
+            "INPUT_WORKSPACE": str(PACK_DIR),
+            "INPUT_TEMPDIR": str(tmp_path),
+            "INPUT_POST_OPERATION": POST_OP_NAME,
+            "INPUT_BACKEND": "cann",
+            "INPUT_TARGET": "vllm",
+            "INPUT_TAG": tag,
+            "INPUT_FOR_RELEASE": "true",
+            "INPUT_RUNNER_PROFILE": "normal",
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    values = {}
+    if output.exists():
+        values = {
+            key: json.loads(value)
+            for key, value in (
+                line.split("=", 1)
+                for line in output.read_text(encoding="utf-8").splitlines()
+            )
+        }
+    return result, values
+
+
+def _rule_args_map(job: dict) -> dict[str, str]:
+    return dict(item.split("=", 1) for item in job["args"])
+
+
+def _seed_sandbox(
+    tmp_path: Path,
+    jobs: list[dict],
+    probed: dict[str, dict[str, str]],
+) -> tuple[Path, Path]:
+    """Create a sandbox workspace running real merge_runner.sh and promote_support.py."""
+    sandbox_pack = tmp_path / "pack"
+    sandbox_pack.mkdir(parents=True)
+    shutil.copy2(PACK_DIR / "matrix.yaml", sandbox_pack / "matrix.yaml")
+    for name in (
+        "merge_runner.sh",
+        "collect_dependencies.py",
+        "promote_support.py",
+        "dependencies.json",
+    ):
+        shutil.copy2(PACK_DIR / name, sandbox_pack / name)
+
+    (tmp_path / "gpustack_runner").mkdir()
+    (tmp_path / "tests" / "gpustack_runner" / "fixtures").mkdir(parents=True)
+
+    untouched_row = {
+        "backend": "cann",
+        "backend_version": "9.2",
+        "original_backend_version": "9.2.1",
+        "backend_variant": "910b",
+        "service": "vllm",
+        "service_version": "0.32.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:cann9.2-910b-vllm0.32.0",
+        "deprecated": False,
+        "dependencies": {"vllm": "0.32.0+empty", "vllm-ascend": "0.32.0rc1"},
+    }
+    initial_rows = [
+        untouched_row,
+        *[
+            {
+                "backend": "cann",
+                "backend_version": "9.2",
+                "original_backend_version": "9.2.1",
+                "backend_variant": "950",
+                "service": "vllm",
+                "service_version": version,
+                "platform": platform,
+                "docker_image": f"gpustack/runner:cann9.2-950-vllm{version}",
+                "deprecated": False,
+                "dependencies": {"vllm": f"{version}+empty", "vllm-ascend": plugin},
+            }
+            for version, plugin in [("0.30.0", "0.30.0"), ("0.32.0", "0.32.0rc1")]
+            for platform in ("linux/amd64", "linux/arm64")
+        ],
+    ]
+    (tmp_path / "gpustack_runner" / "runner.py.json").write_text(
+        json.dumps(initial_rows, indent=2),
+        encoding="utf-8",
+    )
+
+    support_path = tmp_path / "docs" / "support-records.md"
+    support_path.parent.mkdir(parents=True)
+    shutil.copy2(SUPPORT_RECORDS, support_path)
+
+    matrix = {
+        "repository": "gpustack/runner",
+        "build_jobs": jobs,
+        "manifest_jobs": {},
+    }
+    for job in jobs:
+        matrix["manifest_jobs"].setdefault(job["tag"], []).append(job["platform_tag"])
+
+    matrix_path = tmp_path / "matrix.json"
+    matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
+    context_path = tmp_path / "context.json"
+    subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(sandbox_pack / "collect_dependencies.py"),
+            "freeze",
+            "--matrix",
+            str(matrix_path),
+            "--mapping",
+            str(sandbox_pack / "dependencies.json"),
+            "--workflow-run",
+            "900",
+            "--source-revision",
+            "c" * 40,
+            "--output",
+            str(context_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    context = json.loads(context_path.read_text(encoding="utf-8"))
+    invocation = context["invocation"]
+
+    artifacts = tmp_path / "artifacts"
+    registry: dict[str, dict] = {}
+    for index, job in enumerate(jobs):
+        build = {
+            "job": job["platform_tag"],
+            "attempt": 1,
+            "backend": job["backend"],
+            "service": job["service"],
+            "image": f"gpustack/runner:{job['platform_tag']}",
+            "platform": job["platform"],
+            "image_digest": "sha256:" + f"{index + 1:02x}" * 32,
+        }
+        record = {"invocation": invocation, "build": build}
+        receipt = {
+            **record,
+            "schema_version": 1,
+            "status": "succeeded",
+            "distributions": probed[job["platform_tag"]],
+            "interpreter": "/usr/local/python3.12/bin/python",
+            "prefix": "/usr/local/python3.12",
+        }
+        for prefix, filename, payload in (
+            ("builds", "build.json", record),
+            ("dependencies", "receipt.json", receipt),
+        ):
+            dest = artifacts / f"{prefix}-{job['platform_tag']}"
+            dest.mkdir(parents=True)
+            (dest / filename).write_text(json.dumps(payload), encoding="utf-8")
+
+        manifest = registry.setdefault(
+            f"gpustack/runner:{job['tag']}",
+            {
+                "schemaVersion": 2,
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [],
+            },
+        )
+        manifest["manifests"].append(
+            {
+                "digest": build["image_digest"],
+                "platform": {
+                    "os": "linux",
+                    "architecture": job["platform"].split("/")[1],
+                },
+            },
+        )
+
+    published = {
+        "invocation": invocation,
+        "manifests": {
+            tag: "sha256:"
+            + hashlib.sha256(
+                json.dumps(registry[f"gpustack/runner:{tag}"]).encode(),
+            ).hexdigest()
+            for tag in matrix["manifest_jobs"]
+        },
+    }
+    (tmp_path / "manifests.json").write_text(json.dumps(published), encoding="utf-8")
+    (tmp_path / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "assert sys.argv[1:5] == ['buildx', 'imagetools', 'inspect', '--raw']\n"
+        "with open(os.environ['FAKE_REGISTRY']) as source:\n"
+        "    registry = json.load(source)\n"
+        "sys.stdout.write(json.dumps(registry[sys.argv[5]]))\n",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    return sandbox_pack, artifacts
+
+
+def test_post_op_matrix_expands_all_four_950_jobs(tmp_path):
+    assert POST_OP_MATRIX.is_file()
+    raw_matrix = yaml.safe_load(POST_OP_MATRIX.read_text(encoding="utf-8"))
+    rules = raw_matrix.get("rules") or []
+    assert len(rules) == 2
+    assert all("flavor" not in rule for rule in rules)
+
+    result, output = _expand_post_op(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    jobs = output["build_jobs"]
+    assert len(jobs) == 4
+    by_key = {(job["service_version"], job["platform"]): job for job in jobs}
+    assert set(by_key) == {
+        ("0.30.0", "linux/amd64"),
+        ("0.30.0", "linux/arm64"),
+        ("0.32.0", "linux/amd64"),
+        ("0.32.0", "linux/arm64"),
+    }
+
+    expected_by_version = {
+        "0.30.0": {
+            "CANN_VERSION": "9.2.1",
+            "CANN_ARCHS": "950",
+            "PYTHON_VERSION": "3.12",
+            "VLLM_VERSION": "0.30.0",
+            "CANN_BASE_IMAGE": "quay.io/ascend/vllm-ascend:v0.30.0.post2-a5-openeuler",
+            "VLLM_LMCACHE_VERSION": "0.4.4",
+            "VLLM_LMCACHE_ASCEND_VERSION": "0.5.6",
+            "VLLM_MOONCAKE_VERSION": "0.3.11.post1",
+            "VLLM_ROUTER_VERSION": "0.1.17",
+            "VLLM_HIXL_COMMIT": "60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a",
+        },
+        "0.32.0": {
+            "CANN_VERSION": "9.2.1",
+            "CANN_ARCHS": "950",
+            "PYTHON_VERSION": "3.12",
+            "VLLM_VERSION": "0.32.0",
+            "CANN_BASE_IMAGE": "quay.io/ascend/vllm-ascend:v0.32.0rc1-a5-openeuler",
+            "VLLM_LMCACHE_VERSION": "",
+            "VLLM_LMCACHE_ASCEND_VERSION": "",
+            "VLLM_MOONCAKE_VERSION": "0.3.14",
+            "VLLM_ROUTER_VERSION": "0.1.17",
+            "VLLM_HIXL_COMMIT": "60dbe9d1d7d9a7eef04bc3dbf84edbad2188230a",
+        },
+    }
+
+    for (version, platform), job in by_key.items():
+        assert job["backend"] == "cann"
+        assert job["backend_version"] == "9.2"
+        assert job["original_backend_version"] == "9.2.1"
+        assert job["backend_variant"] == "950"
+        assert job["service"] == "vllm"
+        assert job["flavor"] == ""
+        assert job["tag"] == f"cann9.2-950-vllm{version}"
+        os_name, arch = platform.split("/", 1)
+        assert job["platform_tag"] == f"cann9.2-950-vllm{version}-{os_name}-{arch}"
+        args = _rule_args_map(job)
+        for key, expected_val in expected_by_version[version].items():
+            assert args[key] == expected_val
+
+    assert output["manifest_jobs"] == {
+        "cann9.2-950-vllm0.30.0": [
+            "cann9.2-950-vllm0.30.0-linux-amd64",
+            "cann9.2-950-vllm0.30.0-linux-arm64",
+        ],
+        "cann9.2-950-vllm0.32.0": [
+            "cann9.2-950-vllm0.32.0-linux-amd64",
+            "cann9.2-950-vllm0.32.0-linux-arm64",
+        ],
+    }
+
+
+def test_post_op_resolve_dockerfile_resolves_without_flavor():
+    bash_bin = shutil.which("bash") or "/bin/bash"
+    resolved = subprocess.run(  # noqa: S603
+        [
+            bash_bin,
+            str(PACK_DIR / "resolve_dockerfile.sh"),
+            str(PACK_DIR),
+            "cann",
+            "vllm",
+            POST_OP_NAME,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert resolved.returncode == 0, resolved.stderr
+    assert Path(resolved.stdout.strip()) == POST_OP_DOCKERFILE
+
+    bad_flavor = subprocess.run(  # noqa: S603
+        [
+            bash_bin,
+            str(PACK_DIR / "resolve_dockerfile.sh"),
+            str(PACK_DIR),
+            "cann",
+            "vllm",
+            POST_OP_NAME,
+            "openeuler",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_flavor.returncode != 0
+    assert "Dockerfile not found" in bad_flavor.stderr
+
+
+def test_post_op_dockerfile_static_invariants(tmp_path):
+    text = POST_OP_DOCKERFILE.read_text(encoding="utf-8")
+    instructions = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+    stages = list(FROM_RE.finditer(instructions))
+    assert [m[2] for m in stages] == ["vllm-build", "vllm-build-hixl", "vllm"]
+    assert "vllm-build-omni" not in instructions
+    assert "VLLM_OMNI_COMMIT" not in instructions
+
+    for forbidden in (
+        "apt-get",
+        "dpkg",
+        "update-alternatives",
+        "DEBIAN_FRONTEND",
+        "DEPENDENCY_PACKAGES",
+        "probe_dependencies.sh",
+        "/etc/gpustack-runner/dependencies.json",
+        "from=shared",
+        "-linux-gnu/libjemalloc.so.2",
+    ):
+        assert forbidden not in instructions, f"unexpected token: {forbidden}"
+
+    assert "dnf install -y --setopt=install_weak_deps=False" in instructions
+    for rpm in (
+        "pkgconf",
+        "glibc-all-langpacks",
+        "glibc-locale-source",
+        "jemalloc",
+        "ffmpeg",
+        "rdma-core",
+        "librdmacm-utils",
+        "infiniband-diags",
+        "bind-utils",
+        "procps-ng",
+        "ninja-build",
+        "ccache",
+        "htop",
+    ):
+        assert rpm in instructions
+
+    for absent_tool in ("tini", "aria2", "git-lfs", "ifstat"):
+        assert absent_tool in text
+
+    assert (
+        "93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c"
+        in instructions
+    )
+    assert (
+        "07952557df20bfd2a95f9bef198b445e006171969499a1d361bd9e6f8e5e0e81"
+        in instructions
+    )
+    assert "/usr/bin/tini" in instructions
+    assert "sha256sum -c -" in instructions
+
+    assert "sys.prefix" in instructions
+    assert 'sysconfig.get_path("purelib")' in instructions
+    assert 'sysconfig.get_path("platlib")' in instructions
+
+    assert "3c4a9da4a0e81faa47dcc1c8e11db63ec7ff6231" in instructions
+    assert "/workspace/patches/hixl/*.patch" in instructions
+    assert "HIXL_DATADIST_MISMATCH" in instructions
+    assert "/tmp/hixl-host/libcann_hixl.so" in instructions  # noqa: S108
+
+    assert "vllm-router==${VLLM_ROUTER_VERSION}" in instructions
+    assert "command -v vllm-router >/dev/null" in instructions
+    assert "ray[client]>=2.47.1,<=2.48.0" in instructions
+    assert "ray[default]>=2.47.1,<=2.48.0" in instructions
+    assert "lmcache==${VLLM_LMCACHE_VERSION}" in instructions
+    assert "mooncake-transfer-engine-npu==${VLLM_MOONCAKE_VERSION}" in instructions
+    assert "/usr/lib64/libjemalloc.so.2" in instructions
+    assert "LD_PRELOAD=/usr/lib64/libjemalloc.so.2" in instructions
+    assert "/workspace/patches/vllm/${VLLM_VERSION}" in instructions
+    assert "/workspace/patches/vllm_ascend/*.patch" in instructions
+    assert "--batch --fuzz=0 -p1" in instructions
+
+    for pkg in ("librosa", "soundfile", "mistral_common[audio]", "fastokens==0.2.0"):
+        assert pkg in instructions
+    assert "fastokens==0.3.6" not in instructions
+
+    tail = instructions[stages[-1].end() :]
+    assert "WORKDIR /" in tail
+    assert 'ENTRYPOINT [ "tini", "--" ]' in tail
+
+    # Confirm 310p skip in vllm-build-hixl works cleanly and fails closed for 950 without network.
+    stage_script = (
+        text.split("FROM vllm-build AS vllm-build-hixl\n", 1)[1]
+        .split("<<EOF\n", 1)[1]
+        .split("\nEOF", 1)[0]
+    )
+    output_dir = tmp_path / "output"
+    isolated_script = (
+        "source() { :; }; curl() { return 87; };\n"
+        + stage_script.replace("/output", str(output_dir)).replace(
+            "/tmp/hixl",  # noqa: S108
+            str(tmp_path / "hixl"),
+        )
+    )
+    skip_res = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", isolated_script],  # noqa: S607
+        env={**os.environ, "CANN_ARCHS": "310p"},
+        capture_output=True,
+        check=False,
+    )
+    assert skip_res.returncode == 0
+    assert output_dir.is_dir()
+    assert not list(output_dir.iterdir())
+
+    build_res = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", isolated_script],  # noqa: S607
+        env={**os.environ, "CANN_ARCHS": "950"},
+        capture_output=True,
+        check=False,
+    )
+    assert build_res.returncode != 0
+    assert not list(output_dir.iterdir())
+
+
+def _apply_patch(
+    tmp_path: Path,
+    patch_path: Path,
+    rel_target: str,
+    content: str,
+) -> subprocess.CompletedProcess:
+    target = tmp_path / rel_target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return subprocess.run(  # noqa: S603
+        ["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch_path)],  # noqa: S607
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _vllm_0300_preimage() -> str:
+    return (
+        "\n" * 168
+        + "def _get_reserved_port_range() -> range:\n"
+        + "    return range(dp_master_port, dp_master_port + 10)\n\n\n"
+        + "def get_open_port() -> int:\n"
+        + '    """\n'
+        + "    Get an open port for the vLLM process to listen on.\n\n"
+        + "    Right now we reserve 10 ports for the data parallel master\n"
+        + "    process. Currently it uses 2 ports.\n"
+        + '    """\n'
+        + "    reserved_port_range = _get_reserved_port_range()\n"
+        + "    port = _get_open_port()\n"
+        + "    if port in reserved_port_range:\n"
+        + "        port = _get_open_port(start_port=reserved_port_range.stop, max_attempts=1000)\n"
+        + "    return port\n"
+    )
+
+
+def _vllm_0320_preimage() -> str:
+    return (
+        "\n" * 167
+        + "def _get_reserved_port_range() -> range:\n"
+        + "    return range(dp_master_port, dp_master_port + 10)\n\n\n"
+        + "def get_open_port() -> int:\n"
+        + '    """Get an open port for the vLLM process to listen on.\n\n'
+        + "    Right now we reserve 10 ports for the data parallel master\n"
+        + "    process. Currently it uses 2 ports.\n"
+        + '    """\n'
+        + "    reserved_port_range = _get_reserved_port_range()\n"
+        + "    port = _get_open_port()\n"
+        + "    if port in reserved_port_range:\n"
+        + "        port = _get_open_port(start_port=reserved_port_range.stop, max_attempts=1000)\n"
+        + "    return port\n"
+    )
+
+
+def test_vendored_patches_apply_cleanly_and_reject_cross_version_mismatch(tmp_path):
+    if shutil.which("patch") is None:
+        pytest.skip("patch utility is required")
+
+    patches_root = POST_OP_DIR / "cann" / "patches"
+    hixl_patch = patches_root / "hixl" / "001_channel_generation.patch"
+    ascend_patch = patches_root / "vllm_ascend" / "001_remote_host_port.patch"
+    vllm_030_patch = patches_root / "vllm" / "0.30.0" / "001_wrong_dp_ray.patch"
+    vllm_032_patch = patches_root / "vllm" / "0.32.0" / "001_wrong_dp_ray.patch"
+
+    for path in (hixl_patch, ascend_patch, vllm_030_patch, vllm_032_patch):
+        assert path.is_file(), f"missing vendored patch: {path}"
+
+    assert (
+        hixl_patch.read_bytes()
+        == (PACK_DIR / "cann/patches/hixl/001_channel_generation.patch").read_bytes()
+    )
+    assert (
+        ascend_patch.read_bytes()
+        == (
+            PACK_DIR / "cann/patches/vllm_ascend/001_remote_host_port.patch"
+        ).read_bytes()
+    )
+    assert (
+        vllm_032_patch.read_bytes()
+        == (PACK_DIR / "cann/patches/vllm/001_wrong_dp_ray.patch").read_bytes()
+    )
+
+    hixl_source = (
+        "\n" * 11
+        + "#include <atomic>\n#include <cinttypes>\n#include <iostream>\n"
+        + "\n" * 26
+        + "std::atomic<uint64_t> g_next_server_channel_index{0UL};\n\n"
+    )
+    res_hixl = _apply_patch(
+        tmp_path / "hixl",
+        hixl_patch,
+        "src/hixl/cs/hixl_cs_server.cc",
+        hixl_source,
+    )
+    assert res_hixl.returncode == 0, res_hixl.stdout + res_hixl.stderr
+
+    ascend_source = (
+        "\n" * 3971
+        + "        if remote_multi_nodes_meta_mapping is None:\n"
+        + "            return remote_host, remote_engine_id\n\n"
+        + "        kv_port = self.vllm_config.kv_transfer_config.kv_port\n"
+        + "        rank = str(remote_handshake_port - kv_port)\n"
+        + "        info = remote_multi_nodes_meta_mapping.get(rank)\n"
+    )
+    res_ascend = _apply_patch(
+        tmp_path / "ascend",
+        ascend_patch,
+        "vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake_connector.py",
+        ascend_source,
+    )
+    assert res_ascend.returncode == 0, res_ascend.stdout + res_ascend.stderr
+
+    res_030 = _apply_patch(
+        tmp_path / "vllm_030",
+        vllm_030_patch,
+        "vllm/utils/network_utils.py",
+        _vllm_0300_preimage(),
+    )
+    assert res_030.returncode == 0, res_030.stdout + res_030.stderr
+    assert "start_port=_next_port, max_attempts=1000" in (
+        tmp_path / "vllm_030/vllm/utils/network_utils.py"
+    ).read_text(encoding="utf-8")
+
+    res_032 = _apply_patch(
+        tmp_path / "vllm_032",
+        vllm_032_patch,
+        "vllm/utils/network_utils.py",
+        _vllm_0320_preimage(),
+    )
+    assert res_032.returncode == 0, res_032.stdout + res_032.stderr
+    assert "start_port=_next_port" in (
+        tmp_path / "vllm_032/vllm/utils/network_utils.py"
+    ).read_text(encoding="utf-8")
+
+    # Negative cross-version mismatch: 0.32.0 patch must fail with --fuzz=0 on 0.30.0 source and vice versa.
+    mismatch_32_on_30 = _apply_patch(
+        tmp_path / "mismatch_32_on_30",
+        vllm_032_patch,
+        "vllm/utils/network_utils.py",
+        _vllm_0300_preimage(),
+    )
+    assert mismatch_32_on_30.returncode != 0
+
+    mismatch_30_on_32 = _apply_patch(
+        tmp_path / "mismatch_30_on_32",
+        vllm_030_patch,
+        "vllm/utils/network_utils.py",
+        _vllm_0320_preimage(),
+    )
+    assert mismatch_30_on_32.returncode != 0
+
+
+def test_prepare_python_shadows_system_python_behind_py3_dir(tmp_path):
+    """Post-op Prepare Python must create ${py3_dir}/python even when /usr/bin/python exists."""
+    text = POST_OP_DOCKERFILE.read_text(encoding="utf-8")
+    prepare_script = (
+        text.split("## Prepare Python\n", 1)[1]
+        .split("<<EOF\n", 1)[1]
+        .split("\nEOF", 1)[0]
+    )
+    py312_bin = tmp_path / "py312" / "bin"
+    sys_bin = tmp_path / "sys" / "bin"
+    py312_bin.mkdir(parents=True)
+    sys_bin.mkdir(parents=True)
+
+    py312_exec = py312_bin / "python3"
+    py312_exec.write_text(
+        '#!/usr/bin/env bash\nprintf \'["/usr/local/python3.12", "/p", "/p"]\\n\'\n',
+        encoding="utf-8",
+    )
+    py312_exec.chmod(0o755)
+
+    # Decoy system python on a later PATH entry representing openEuler /usr/bin/python (3.11).
+    sys_python = sys_bin / "python"
+    sys_python.write_text(
+        '#!/usr/bin/env bash\nprintf \'["/usr", "/s", "/s"]\\n\'\n',
+        encoding="utf-8",
+    )
+    sys_python.chmod(0o755)
+
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", prepare_script],  # noqa: S607
+        env={"PATH": f"{py312_bin}:{sys_bin}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    created = py312_bin / "python"
+    assert created.is_symlink()
+    assert created.readlink() == Path("python3")
+
+
+def test_post_op_targets_match_real_runner_catalog_entries(tmp_path):
+    """Every expanded post-op job must match exactly one released entry in runner.py.json."""
+    catalog = json.loads(
+        (REPO_ROOT / "gpustack_runner" / "runner.py.json").read_text(encoding="utf-8"),
+    )
+    result, output = _expand_post_op(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for job in output["build_jobs"]:
+        image = f"gpustack/runner:{job['tag']}"
+        matches = [
+            entry
+            for entry in catalog
+            if entry["docker_image"] == image and entry["platform"] == job["platform"]
+        ]
+        assert len(matches) == 1, (
+            f"expected 1 catalog row for {image} ({job['platform']})"
+        )
+        assert matches[0]["original_backend_version"] == "9.2.1"
+
+
+def test_support_records_and_post_op_readme_ledger():
+    readme_text = POST_OP_README.read_text(encoding="utf-8")
+    expected_entry = (
+        "- [ ] 2026-12-13: Rebuild vLLM 0.30.0 (vllm-ascend 0.30.0.post2) and 0.32.0 "
+        "(vllm-ascend 0.32.0rc1) for CANN 9.2 950 (A5) on openEuler 24.03 base images."
+    )
+    assert expected_entry in readme_text
+
+    support_lines = SUPPORT_RECORDS.read_text(encoding="utf-8").splitlines()
+    target_row = "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |"
+    existing_92_a3 = "| cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |"
+    assert target_row in support_lines
+    assert existing_92_a3 in support_lines
+    assert support_lines.index(target_row) == support_lines.index(existing_92_a3) - 1
+    assert (
+        "| cann | 9.2 | vllm | 950 | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |"
+        in support_lines
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("yq") is None or shutil.which("jq") is None,
+    reason="merge_runner.sh needs yq and jq",
+)
+def test_sandbox_merge_and_support_promotion_dual_platform(tmp_path):
+    expand_res, expanded = _expand_post_op(tmp_path / "expand")
+    assert expand_res.returncode == 0, expand_res.stdout + expand_res.stderr
+    jobs = expanded["build_jobs"]
+
+    probed = {}
+    for job in jobs:
+        if job["service_version"] == "0.30.0":
+            probed[job["platform_tag"]] = {
+                "vllm": "0.30.0+empty",
+                "vllm-ascend": "0.30.0.post2",
+                "vllm-router": "0.1.17",
+                "lmcache": "0.4.4",
+                "lmcache-ascend": "0.5.6",
+                "mooncake-transfer-engine-npu": "0.3.11.post1",
+            }
+        else:
+            probed[job["platform_tag"]] = {
+                "vllm": "0.32.0+empty",
+                "vllm-ascend": "0.32.0rc1",
+                "vllm-router": "0.1.17",
+                "mooncake-transfer-engine-npu": "0.3.14",
+            }
+
+    sandbox_pack, artifacts = _seed_sandbox(tmp_path / "sandbox", jobs, probed)
+    merge_res = subprocess.run(  # noqa: S603
+        ["bash", str(sandbox_pack / "merge_runner.sh")],  # noqa: S607
+        env={
+            "PATH": f"{tmp_path / 'sandbox' / 'bin'}:{Path(sys.executable).parent}:{os.environ['PATH']}",
+            "INPUT_WORKSPACE": str(sandbox_pack),
+            "INPUT_TEMPDIR": str(tmp_path / "sandbox"),
+            "INPUT_POST_OPERATION": POST_OP_NAME,
+            "INPUT_CONTEXT": (tmp_path / "sandbox" / "context.json").read_text(
+                encoding="utf-8",
+            ),
+            "INPUT_DEPENDENCIES_FILE": str(sandbox_pack / "dependencies.json"),
+            "INPUT_DEPENDENCIES_DIR": str(artifacts),
+            "INPUT_MANIFESTS_FILE": str(tmp_path / "sandbox" / "manifests.json"),
+            "FAKE_REGISTRY": str(tmp_path / "sandbox" / "registry.json"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert merge_res.returncode == 0, merge_res.stdout + merge_res.stderr
+
+    merged = json.loads(
+        (tmp_path / "sandbox" / "gpustack_runner" / "runner.py.json").read_text(
+            encoding="utf-8",
+        ),
+    )
+    assert len(merged) == 5
+    for row in merged:
+        assert "flavor" not in row
+        assert row["original_backend_version"] == "9.2.1"
+
+    updated_030 = [
+        row
+        for row in merged
+        if row["docker_image"] == "gpustack/runner:cann9.2-950-vllm0.30.0"
+    ]
+    assert len(updated_030) == 2
+    for row in updated_030:
+        assert row["dependencies"]["vllm-ascend"] == "0.30.0.post2"
+        assert row["dependencies"]["vllm-router"] == "0.1.17"
+        assert row["dependencies"]["lmcache"] == "0.4.4"
+        assert row["dependencies"]["lmcache-ascend"] == "0.5.6"
+
+    updated_032 = [
+        row
+        for row in merged
+        if row["docker_image"] == "gpustack/runner:cann9.2-950-vllm0.32.0"
+    ]
+    assert len(updated_032) == 2
+    for row in updated_032:
+        assert row["dependencies"]["vllm-ascend"] == "0.32.0rc1"
+        assert row["dependencies"]["vllm-router"] == "0.1.17"
+        assert "lmcache" not in row["dependencies"]
+
+    promoted_support = (tmp_path / "sandbox" / "docs" / "support-records.md").read_text(
+        encoding="utf-8",
+    )
+    assert (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |"
+        in promoted_support
+    )
+    assert (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |"
+        not in promoted_support
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("yq") is None or shutil.which("jq") is None,
+    reason="merge_runner.sh needs yq and jq",
+)
+def test_sandbox_partial_platform_receipt_does_not_promote_support(tmp_path):
+    expand_res, expanded = _expand_post_op(
+        tmp_path / "expand",
+        tag="cann9.2-950-vllm0.30.0-linux-amd64",
+    )
+    assert expand_res.returncode == 0, expand_res.stdout + expand_res.stderr
+    jobs = expanded["build_jobs"]
+    assert len(jobs) == 1
+    assert jobs[0]["platform"] == "linux/amd64"
+
+    probed = {
+        jobs[0]["platform_tag"]: {
+            "vllm": "0.30.0+empty",
+            "vllm-ascend": "0.30.0.post2",
+            "vllm-router": "0.1.17",
+        },
+    }
+    sandbox_pack, artifacts = _seed_sandbox(tmp_path / "sandbox", jobs, probed)
+    merge_res = subprocess.run(  # noqa: S603
+        ["bash", str(sandbox_pack / "merge_runner.sh")],  # noqa: S607
+        env={
+            "PATH": f"{tmp_path / 'sandbox' / 'bin'}:{Path(sys.executable).parent}:{os.environ['PATH']}",
+            "INPUT_WORKSPACE": str(sandbox_pack),
+            "INPUT_TEMPDIR": str(tmp_path / "sandbox"),
+            "INPUT_POST_OPERATION": POST_OP_NAME,
+            "INPUT_CONTEXT": (tmp_path / "sandbox" / "context.json").read_text(
+                encoding="utf-8",
+            ),
+            "INPUT_DEPENDENCIES_FILE": str(sandbox_pack / "dependencies.json"),
+            "INPUT_DEPENDENCIES_DIR": str(artifacts),
+            "INPUT_MANIFESTS_FILE": str(tmp_path / "sandbox" / "manifests.json"),
+            "FAKE_REGISTRY": str(tmp_path / "sandbox" / "registry.json"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert merge_res.returncode == 0, merge_res.stdout + merge_res.stderr
+
+    merged = json.loads(
+        (tmp_path / "sandbox" / "gpustack_runner" / "runner.py.json").read_text(
+            encoding="utf-8",
+        ),
+    )
+    for row in merged:
+        assert "flavor" not in row
+        assert row["original_backend_version"] == "9.2.1"
+
+    support_text = (tmp_path / "sandbox" / "docs" / "support-records.md").read_text(
+        encoding="utf-8",
+    )
+    assert (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |"
+        in support_text
+    )
+    assert (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |"
+        not in support_text
+    )

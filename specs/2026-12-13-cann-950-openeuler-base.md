@@ -233,7 +233,7 @@ Key conventions:
       Acceptance: `pack/cann/Dockerfile.vllm.openeuler` builds on `quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler` (`CANN_ARCHS=950`) using openEuler 24.03 RPMs (`dnf`/`yum`, `pkgconf`, `glibc-all-langpacks`, `jemalloc`, etc.), installs SHA-256-verified `tini` v0.19.0 for `amd64`/`arm64`, asserts identical `python`/`python3` environments (`sys.prefix`, `purelib`, `platlib`), fails closed on HIXL/datadist presence and `HIXL_DATADIST_MISMATCH`, asserts and preloads `/usr/lib64/libjemalloc.so.2`, and matches all shared ARGs (`VLLM_OMNI_COMMIT` included), `ray`, `fastokens==0.3.6`, and patches with `pack/cann/Dockerfile.vllm`. `pack/matrix.yaml` updates only the `cann/vllm` 950 rule to `flavor: "openeuler"` and `CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler`, leaving `a3`, `910b`, and `310p` unchanged.
       Verify: `uv run pytest tests/pack/test_dockerfile_selection.py tests/pack/test_probe_wiring.py`
 
-- [ ] **T3 · Parameterized CANN 9.2 950 openEuler post operation (v0.30.0.post2 & v0.32.0rc1)**
+- [x] **T3 · Parameterized CANN 9.2 950 openEuler post operation (v0.30.0.post2 & v0.32.0rc1)**
       Blocked by: T1
       Owns: `pack/.post_operation/20261213_cann_950_openeuler/**`, `pack/.post_operation/README.md`, `docs/support-records.md`, `tests/pack/test_cann_950_openeuler_post_op.py`
       Gate: review
