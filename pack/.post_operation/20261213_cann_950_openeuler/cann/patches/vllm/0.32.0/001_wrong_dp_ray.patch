@@ -11,7 +11,7 @@ diff --git a/vllm/utils/network_utils.py b/vllm/utils/network_utils.py
  def get_open_port() -> int:
      """Get an open port for the vLLM process to listen on.
      An edge case to handle, is when we run data parallel,
-@@ -197,8 +200,11 @@
+@@ -197,11 +200,14 @@
      Right now we reserve 10 ports for the data parallel master
      process. Currently it uses 2 ports.
      """
@@ -24,3 +24,6 @@ diff --git a/vllm/utils/network_utils.py b/vllm/utils/network_utils.py
          port = _get_open_port(start_port=reserved_port_range.stop, max_attempts=1000)
 +        _next_port = (port + 1) if port < 65535 else None
      return port
+
+
+ def get_open_ports_list(count: int = 5) -> list[int]:

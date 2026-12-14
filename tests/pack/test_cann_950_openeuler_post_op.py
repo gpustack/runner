@@ -547,8 +547,8 @@ def _assert_non_eof_hunks_have_symmetric_context(patch_path: Path) -> None:
             hunks.append([])
         elif hunks and not line.startswith("diff --git "):
             hunks[-1].append(line)
-    # GNU patch --fuzz=0 treats a hunk with trailing context < leading context as EOF-anchored.
-    for idx, hunk in enumerate(hunks[:-1], 1):
+    # GNU patch --fuzz=0 treats any hunk with trailing context < leading context as EOF-anchored.
+    for idx, hunk in enumerate(hunks, 1):
         leading = 0
         for line in hunk:
             if line.startswith(("+", "-")):
