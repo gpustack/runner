@@ -21,9 +21,9 @@ ARG VLLM_ROUTER_VERSION=0.1.17
 ## datadist needs, WipeTlsKey above all. The symbol-pairing gate in the
 ## install stage below fails the build if the pairing drifts again.
 ARG VLLM_HIXL_COMMIT=cf8617188bbcc48e5eeca27572ea27bb80622da4
-## vLLM Omni v0.34.0rc1 (commit 709dc427) is rebased onto vLLM 0.34.0, the
-## aligned release the upgrade guide prefers over a main-branch commit.
-ARG VLLM_OMNI_COMMIT=709dc427ef59b9a1a1e0b092efd0236d3f70f723
+## vLLM Omni v0.34.0 (commit 06a28821) is rebased onto vLLM 0.34.0 and includes
+## the Ascend A5 (950) platform initialization cycle fix (#10822).
+ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846
 
 FROM ${CANN_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]

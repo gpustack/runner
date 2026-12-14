@@ -125,7 +125,14 @@ def _seed_sandbox(
 
     support_path = tmp_path / "docs" / "support-records.md"
     support_path.parent.mkdir(parents=True)
-    shutil.copy2(SUPPORT_RECORDS, support_path)
+    # Seed the sandbox copy with the target 950 0.30.0.post2 row in `prepared`
+    # state so promotion and partial-platform non-promotion tests stay valid
+    # after the live support ledger promotes to `published`.
+    seeded_support = SUPPORT_RECORDS.read_text(encoding="utf-8").replace(
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |",
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |",
+    )
+    support_path.write_text(seeded_support, encoding="utf-8")
 
     matrix = {
         "repository": "gpustack/runner",
@@ -353,9 +360,13 @@ def test_post_op_dockerfile_static_invariants(tmp_path):
     )
 
     stages = list(FROM_RE.finditer(instructions))
-    assert [m[2] for m in stages] == ["vllm-build", "vllm-build-hixl", "vllm"]
-    assert "vllm-build-omni" not in instructions
-    assert "VLLM_OMNI_COMMIT" not in instructions
+    assert [m[2] for m in stages] == [
+        "vllm-build",
+        "vllm-build-omni",
+        "vllm-build-hixl",
+        "vllm",
+    ]
+    assert "ARG VLLM_OMNI_COMMIT=" in instructions
 
     for forbidden in (
         "apt-get",
@@ -370,13 +381,16 @@ def test_post_op_dockerfile_static_invariants(tmp_path):
     ):
         assert forbidden not in instructions, f"unexpected token: {forbidden}"
 
-    assert "dnf install -y --setopt=install_weak_deps=False" in instructions
+    assert "--disablerepo='*source*,*debuginfo*'" in instructions
+    assert "--setopt=install_weak_deps=False" in instructions
+    assert "--setopt=max_parallel_downloads=10" in instructions
+    assert instructions.count("dnf install -y") == 1
     for rpm in (
         "pkgconf",
         "glibc-all-langpacks",
         "glibc-locale-source",
         "jemalloc",
-        "ffmpeg",
+        "gzip",
         "rdma-core",
         "librdmacm-utils",
         "infiniband-diags",
@@ -387,6 +401,11 @@ def test_post_op_dockerfile_static_invariants(tmp_path):
         "htop",
     ):
         assert rpm in instructions
+
+    assert "/usr/bin/ffmpeg" in instructions
+    assert "/usr/bin/ffprobe" in instructions
+    assert "ffmpeg -version && ffprobe -version" in instructions
+    assert "/workspace/patches/vllm_omni/${VLLM_VERSION}" in instructions
 
     for absent_tool in ("tini", "aria2", "git-lfs", "ifstat"):
         assert absent_tool in text
@@ -471,6 +490,9 @@ def test_openeuler_dockerfiles_avoid_archive_mode_localedef():
         POST_OP_DIR / "cann/Dockerfile.vllm",
     ):
         text = dockerfile_path.read_text(encoding="utf-8")
+        instructions = "\n".join(
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
         assert "localedef -i en_US" not in text, (
             f"{dockerfile_path} must not invoke archive-mode localedef on openEuler"
         )
@@ -479,6 +501,33 @@ def test_openeuler_dockerfiles_avoid_archive_mode_localedef():
             in text
         )
         assert "locale -a | grep -qiE '^en_US\\.utf-?8$'" in text
+        assert "--disablerepo='*source*,*debuginfo*'" in instructions
+        assert "--setopt=max_parallel_downloads=10" in instructions
+        assert instructions.count("dnf install -y") == 1
+        dnf_block = instructions.split("dnf install -y", 1)[1].split("\n\n", 1)[0]
+        assert "ffmpeg" not in dnf_block, (
+            f"{dockerfile_path} must use static ffmpeg instead of openEuler ffmpeg RPM"
+        )
+        assert (
+            "bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa"
+            in instructions
+        )
+        assert (
+            "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0"
+            in instructions
+        )
+        assert "ffmpeg -version && ffprobe -version" in instructions
+
+    matrix = yaml.safe_load((PACK_DIR / "matrix.yaml").read_text(encoding="utf-8"))
+    rules_950 = [
+        r
+        for r in matrix["rules"]
+        if r.get("backend") == "cann"
+        and "vllm" in (r.get("services") or [])
+        and "CANN_ARCHS=950" in (r.get("args") or [])
+    ]
+    assert len(rules_950) == 1
+    assert "VLLM_OMNI_COMMIT=" not in (rules_950[0].get("args") or [])
 
 
 def _apply_patch(
@@ -589,8 +638,25 @@ def test_vendored_patches_apply_cleanly_and_reject_cross_version_mismatch(tmp_pa
     ascend_patch = patches_root / "vllm_ascend" / "001_remote_host_port.patch"
     vllm_030_patch = patches_root / "vllm" / "0.30.0" / "001_wrong_dp_ray.patch"
     vllm_032_patch = patches_root / "vllm" / "0.32.0" / "001_wrong_dp_ray.patch"
+    omni_030_wrong = patches_root / "vllm_omni" / "0.30.0" / "001_wrong_patch.patch"
+    omni_030_humming = (
+        patches_root / "vllm_omni" / "0.30.0" / "002_remove_humming_stub.patch"
+    )
+    omni_032_wrong = patches_root / "vllm_omni" / "0.32.0" / "001_wrong_patch.patch"
+    omni_032_humming = (
+        patches_root / "vllm_omni" / "0.32.0" / "002_remove_humming_stub.patch"
+    )
 
-    for path in (hixl_patch, ascend_patch, vllm_030_patch, vllm_032_patch):
+    for path in (
+        hixl_patch,
+        ascend_patch,
+        vllm_030_patch,
+        vllm_032_patch,
+        omni_030_wrong,
+        omni_030_humming,
+        omni_032_wrong,
+        omni_032_humming,
+    ):
         assert path.is_file(), f"missing vendored patch: {path}"
         _assert_non_eof_hunks_have_symmetric_context(path)
 
@@ -748,11 +814,23 @@ def test_support_records_and_post_op_readme_ledger():
     assert expected_entry in readme_text
 
     support_lines = SUPPORT_RECORDS.read_text(encoding="utf-8").splitlines()
-    target_row = "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | prepared |"
+    target_prefix = (
+        "| cann | 9.2 | vllm | 950 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 |"
+    )
+    matching_rows = [
+        (idx, line)
+        for idx, line in enumerate(support_lines)
+        if line.startswith(target_prefix)
+    ]
+    assert len(matching_rows) == 1
+    target_idx, target_row = matching_rows[0]
+    assert target_row in {
+        f"{target_prefix} prepared |",
+        f"{target_prefix} published |",
+    }
     existing_92_a3 = "| cann | 9.2 | vllm | a3 | 0.30.0 | 0.30.0.post2 | linux/amd64, linux/arm64 | published |"
-    assert target_row in support_lines
     assert existing_92_a3 in support_lines
-    assert support_lines.index(target_row) == support_lines.index(existing_92_a3) - 1
+    assert target_idx == support_lines.index(existing_92_a3) - 1
     assert (
         "| cann | 9.2 | vllm | 950 | 0.32.0 | 0.32.0rc1 | linux/amd64, linux/arm64 | published |"
         in support_lines
