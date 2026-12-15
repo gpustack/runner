@@ -406,6 +406,9 @@ RUN --mount=type=bind,from=vllm-build-omni,source=/,target=/omni,rw <<EOF
         exit 0
     fi
 
+    # Record base opencv-python-headless before vllm-omni pulls GUI opencv-python.
+    CV2_HEADLESS_VER="$(uv pip show opencv-python-headless 2>/dev/null | awk '/^Version:/{print $2}' || true)"
+
     # Install
     uv pip install --no-build-isolation \
         /omni/workspace/*.whl
@@ -417,6 +420,26 @@ sox
 EOT
     uv pip install \
         -r /tmp/requirements.txt
+
+    # Deduplicate OpenCV:
+    # vllm-omni pulls GUI opencv-python (Qt5/libGL.so.1) via cosmos-guardrail
+    # into the same site-packages/cv2/ directory owned by vLLM's
+    # opencv-python-headless. Purge GUI OpenCV and restore the base's
+    # headless wheel in this same layer so Qt5 libs never land in the image.
+    if uv pip show opencv-python >/dev/null 2>&1 || uv pip show opencv-contrib-python >/dev/null 2>&1; then
+        if [[ -z "${CV2_HEADLESS_VER}" ]]; then
+            echo "[ERROR]: opencv-python-headless not found in base image; refusing to install unpinned opencv-python-headless" >&2
+            exit 1
+        fi
+        PLATLIB="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')"
+        if [[ -z "${PLATLIB}" ]]; then
+            echo "[ERROR]: Failed to resolve Python platlib for OpenCV deduplication" >&2
+            exit 1
+        fi
+        uv pip uninstall opencv-python opencv-contrib-python opencv-python-headless || true
+        rm -rf "${PLATLIB}"/cv2 "${PLATLIB}"/opencv_python*.libs "${PLATLIB}"/opencv_contrib_python*.libs
+        uv pip install --no-deps "opencv-python-headless==${CV2_HEADLESS_VER}"
+    fi
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -492,6 +515,28 @@ fastokens==0.3.6
 EOT
     uv pip install \
         -r /tmp/requirements.txt
+
+    # Verify OpenCV stays headless and does not poison sys.path for spawned workers.
+    if uv pip show opencv-python >/dev/null 2>&1 || uv pip show opencv-contrib-python >/dev/null 2>&1; then
+        echo "[ERROR]: GUI OpenCV distribution detected; expected opencv-python-headless only" >&2
+        exit 1
+    fi
+    cat <<'EOT' >/tmp/check_cv2.py
+import multiprocessing as mp
+import sys
+import cv2
+
+if __name__ == "__main__":
+    assert not any(p.rstrip("/").endswith("/cv2") for p in sys.path), (
+        f"cv2 leaked into sys.path: {sys.path}"
+    )
+    ctx = mp.get_context("spawn")
+    proc = ctx.Process(target=int)
+    proc.start()
+    proc.join()
+    assert proc.exitcode == 0, f"spawn child failed with exitcode {proc.exitcode}"
+EOT
+    python3 /tmp/check_cv2.py
 
     # Cleanup
     rm -rf /var/tmp/* \
