@@ -952,7 +952,7 @@
           "transformers": "5.19.0",
           "vllm": "0.34.0+empty",
           "vllm-ascend": "0.34.0rc1",
-          "vllm-omni": "0.34.1.dev0+g06a28821a.d20261214.cpu",
+          "vllm-omni": "0.34.1.dev0+g06a28821a.d20261215.cpu",
           "vllm-router": "0.1.17"
         }
       },
@@ -975,7 +975,7 @@
           "transformers": "5.19.0",
           "vllm": "0.34.0+empty",
           "vllm-ascend": "0.34.0rc1",
-          "vllm-omni": "0.34.1.dev0+g06a28821a.d20261214.cpu",
+          "vllm-omni": "0.34.1.dev0+g06a28821a.d20261215.cpu",
           "vllm-router": "0.1.17"
         }
       },
