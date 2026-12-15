@@ -753,6 +753,119 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
         ] in uv_calls
 
 
+def test_install_omni_opencv_dedup_edge_cases(tmp_path):
+    for dockerfile_path in (
+        PACK_DIR / "cann/Dockerfile.vllm.openeuler",
+        POST_OP_DOCKERFILE,
+        PACK_DIR / "cann/Dockerfile.vllm",
+    ):
+        # Edge case 1: GUI opencv-python pulled but base opencv-python-headless missing -> fail closed.
+        missing_dir = (
+            tmp_path
+            / "missing"
+            / dockerfile_path.parent.parent.name
+            / dockerfile_path.name
+        )
+        bin_dir = missing_dir / "bin"
+        platlib = missing_dir / "platlib"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        platlib.mkdir(parents=True, exist_ok=True)
+        _make_fake_uv(bin_dir)
+        _make_fake_python3(bin_dir)
+        state_file = missing_dir / "uv_state.json"
+        log_file = missing_dir / "uv_log.jsonl"
+        state_file.write_text(json.dumps({}), encoding="utf-8")
+
+        script = _rewrite_sandbox_paths(
+            _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
+            missing_dir,
+        )
+        (
+            missing_dir / "omni_workspace" / "vllm_omni-0.34.0-py3-none-any.whl"
+        ).write_text(
+            "wheel",
+            encoding="utf-8",
+        )
+        missing_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env={
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "VLLM_OMNI_COMMIT": "06a28821",
+                "TARGETARCH": "arm64",
+                "FAKE_UV_STATE": str(state_file),
+                "FAKE_UV_LOG": str(log_file),
+                "FAKE_PLATLIB": str(platlib),
+                "FAKE_OMNI_PULLS_GUI_OPENCV": "1",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert missing_res.returncode != 0, (
+            f"{dockerfile_path} must fail closed when base opencv-python-headless is absent"
+        )
+        assert "opencv-python-headless not found in base image" in missing_res.stderr
+
+        # Edge case 2: vllm-omni does not pull GUI opencv-python -> no-op (no uninstall/reinstall).
+        noop_dir = (
+            tmp_path
+            / "noop"
+            / dockerfile_path.parent.parent.name
+            / dockerfile_path.name
+        )
+        noop_bin = noop_dir / "bin"
+        noop_platlib = noop_dir / "platlib"
+        noop_bin.mkdir(parents=True, exist_ok=True)
+        noop_platlib.mkdir(parents=True, exist_ok=True)
+        _make_fake_uv(noop_bin)
+        _make_fake_python3(noop_bin)
+        noop_state = noop_dir / "uv_state.json"
+        noop_log = noop_dir / "uv_log.jsonl"
+        noop_state.write_text(
+            json.dumps({"opencv-python-headless": "4.13.0.92"}),
+            encoding="utf-8",
+        )
+        (noop_platlib / "cv2").mkdir(parents=True, exist_ok=True)
+        (noop_platlib / "cv2" / "variant.txt").write_text(
+            "base-headless",
+            encoding="utf-8",
+        )
+        noop_script = _rewrite_sandbox_paths(
+            _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
+            noop_dir,
+        )
+        (noop_dir / "omni_workspace" / "vllm_omni-0.34.0-py3-none-any.whl").write_text(
+            "wheel",
+            encoding="utf-8",
+        )
+        noop_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", noop_script],  # noqa: S607
+            env={
+                **os.environ,
+                "PATH": f"{noop_bin}:{os.environ['PATH']}",
+                "VLLM_OMNI_COMMIT": "06a28821",
+                "TARGETARCH": "arm64",
+                "FAKE_UV_STATE": str(noop_state),
+                "FAKE_UV_LOG": str(noop_log),
+                "FAKE_PLATLIB": str(noop_platlib),
+                "FAKE_OMNI_PULLS_GUI_OPENCV": "0",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert noop_res.returncode == 0, noop_res.stdout + noop_res.stderr
+        assert (noop_platlib / "cv2" / "variant.txt").read_text(
+            encoding="utf-8",
+        ) == "base-headless"
+        noop_calls = [
+            json.loads(line)
+            for line in noop_log.read_text(encoding="utf-8").splitlines()
+        ]
+        assert not any(call[:2] == ["pip", "uninstall"] for call in noop_calls)
+
+
 def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
     for dockerfile_path in (
         PACK_DIR / "cann/Dockerfile.vllm.openeuler",
