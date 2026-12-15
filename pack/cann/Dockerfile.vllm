@@ -431,13 +431,24 @@ EOT
             echo "[ERROR]: opencv-python-headless not found in base image; refusing to install unpinned opencv-python-headless" >&2
             exit 1
         fi
-        PLATLIB="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')"
-        if [[ -z "${PLATLIB}" ]]; then
-            echo "[ERROR]: Failed to resolve Python platlib for OpenCV deduplication" >&2
+        CV2_LOCATIONS=()
+        while IFS= read -r cv2_loc; do
+            if [[ -n "${cv2_loc}" ]]; then
+                CV2_LOCATIONS+=("${cv2_loc}")
+            fi
+        done < <(
+            uv pip show opencv-python opencv-contrib-python opencv-python-headless 2>/dev/null \
+                | sed -n 's/^Location:[[:space:]]*//p' \
+                | sort -u
+        )
+        if [[ "${#CV2_LOCATIONS[@]}" -eq 0 ]]; then
+            echo "[ERROR]: Failed to resolve OpenCV install location for deduplication" >&2
             exit 1
         fi
         uv pip uninstall opencv-python opencv-contrib-python opencv-python-headless || true
-        rm -rf "${PLATLIB}"/cv2 "${PLATLIB}"/opencv_python*.libs "${PLATLIB}"/opencv_contrib_python*.libs
+        for cv2_loc in "${CV2_LOCATIONS[@]}"; do
+            rm -rf "${cv2_loc}"/cv2 "${cv2_loc}"/opencv_python*.libs "${cv2_loc}"/opencv_contrib_python*.libs
+        done
         uv pip install --no-deps "opencv-python-headless==${CV2_HEADLESS_VER}"
     fi
 
