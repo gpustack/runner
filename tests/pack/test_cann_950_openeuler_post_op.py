@@ -687,6 +687,7 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
     for dockerfile_path in (
         PACK_DIR / "cann/Dockerfile.vllm.openeuler",
         POST_OP_DOCKERFILE,
+        PACK_DIR / "cann/Dockerfile.vllm",
     ):
         case_dir = tmp_path / dockerfile_path.parent.parent.name / dockerfile_path.name
         bin_dir = case_dir / "bin"
@@ -756,6 +757,7 @@ def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
     for dockerfile_path in (
         PACK_DIR / "cann/Dockerfile.vllm.openeuler",
         POST_OP_DOCKERFILE,
+        PACK_DIR / "cann/Dockerfile.vllm",
     ):
         case_dir = tmp_path / dockerfile_path.parent.parent.name / dockerfile_path.name
         bin_dir = case_dir / "bin"
