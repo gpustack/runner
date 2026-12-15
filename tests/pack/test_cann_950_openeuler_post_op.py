@@ -594,6 +594,7 @@ from pathlib import Path
 
 state_file = Path(os.environ["FAKE_UV_STATE"])
 platlib = Path(os.environ["FAKE_PLATLIB"])
+gui_platlib = Path(os.environ.get("FAKE_GUI_PLATLIB", os.environ["FAKE_PLATLIB"]))
 log_file = Path(os.environ["FAKE_UV_LOG"])
 state = json.loads(state_file.read_text(encoding="utf-8"))
 args = sys.argv[1:]
@@ -607,11 +608,16 @@ cmd = args[1]
 rest = args[2:]
 
 if cmd == "show":
-    pkg = rest[0]
-    ver = state.get(pkg)
-    if not ver:
+    found = []
+    for pkg in rest:
+        ver = state.get(pkg)
+        if not ver:
+            continue
+        loc = gui_platlib if pkg in ("opencv-python", "opencv-contrib-python") else platlib
+        found.append(f"Name: {{pkg}}\\nVersion: {{ver}}\\nLocation: {{loc}}")
+    if not found:
         raise SystemExit(1)
-    print(f"Name: {{pkg}}\\nVersion: {{ver}}")
+    print("\\n---\\n".join(found))
     raise SystemExit(0)
 
 if cmd == "uninstall":
@@ -627,13 +633,13 @@ if cmd == "install":
         state["vllm-omni"] = "0.34.0"
         if os.environ.get("FAKE_OMNI_PULLS_GUI_OPENCV", "1") == "1":
             state["opencv-python"] = "4.11.0.86"
-            cv2_dir = platlib / "cv2"
+            cv2_dir = gui_platlib / "cv2"
             cv2_dir.mkdir(parents=True, exist_ok=True)
             (cv2_dir / "variant.txt").write_text("gui", encoding="utf-8")
-            libs_dir = platlib / "opencv_python.libs"
+            libs_dir = gui_platlib / "opencv_python.libs"
             libs_dir.mkdir(parents=True, exist_ok=True)
             (libs_dir / "libQt5Gui.so").write_text("qt5", encoding="utf-8")
-            contrib_libs_dir = platlib / "opencv_contrib_python.libs"
+            contrib_libs_dir = gui_platlib / "opencv_contrib_python.libs"
             contrib_libs_dir.mkdir(parents=True, exist_ok=True)
             (contrib_libs_dir / "libQt5Gui.so").write_text("qt5", encoding="utf-8")
     else:
@@ -659,10 +665,6 @@ def _make_fake_python3(bin_dir: Path) -> Path:
         f"""#!{sys.executable}
 import os
 import sys
-
-if len(sys.argv) >= 3 and sys.argv[1] == "-c" and "sysconfig" in sys.argv[2]:
-    print(os.environ["FAKE_PLATLIB"])
-    raise SystemExit(0)
 
 os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
 """,
@@ -698,9 +700,11 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
     ):
         case_dir = tmp_path / dockerfile_path.parent.parent.name / dockerfile_path.name
         bin_dir = case_dir / "bin"
-        platlib = case_dir / "platlib"
+        platlib = case_dir / "base-dist-packages"
+        gui_platlib = case_dir / "local-site-packages"
         bin_dir.mkdir(parents=True, exist_ok=True)
         platlib.mkdir(parents=True, exist_ok=True)
+        gui_platlib.mkdir(parents=True, exist_ok=True)
         _make_fake_uv(bin_dir)
         _make_fake_python3(bin_dir)
 
@@ -710,6 +714,8 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
             json.dumps({"opencv-python-headless": "4.13.0.92"}),
             encoding="utf-8",
         )
+        (platlib / "cv2").mkdir(parents=True, exist_ok=True)
+        (platlib / "cv2" / "stale.txt").write_text("stale", encoding="utf-8")
 
         script = _rewrite_sandbox_paths(
             _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
@@ -730,6 +736,7 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
                 "FAKE_UV_STATE": str(state_file),
                 "FAKE_UV_LOG": str(log_file),
                 "FAKE_PLATLIB": str(platlib),
+                "FAKE_GUI_PLATLIB": str(gui_platlib),
                 "FAKE_OMNI_PULLS_GUI_OPENCV": "1",
             },
             capture_output=True,
@@ -743,8 +750,10 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
             f"{dockerfile_path} left GUI opencv-python installed"
         )
         assert final_state.get("opencv-python-headless") == "4.13.0.92"
-        assert not (platlib / "opencv_python.libs").exists()
-        assert not (platlib / "opencv_contrib_python.libs").exists()
+        assert not (platlib / "cv2" / "stale.txt").exists()
+        assert not (gui_platlib / "cv2").exists()
+        assert not (gui_platlib / "opencv_python.libs").exists()
+        assert not (gui_platlib / "opencv_contrib_python.libs").exists()
         assert (platlib / "cv2" / "variant.txt").read_text(
             encoding="utf-8",
         ) == "headless:4.13.0.92"
