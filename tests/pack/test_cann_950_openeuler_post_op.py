@@ -633,6 +633,9 @@ if cmd == "install":
             libs_dir = platlib / "opencv_python.libs"
             libs_dir.mkdir(parents=True, exist_ok=True)
             (libs_dir / "libQt5Gui.so").write_text("qt5", encoding="utf-8")
+            contrib_libs_dir = platlib / "opencv_contrib_python.libs"
+            contrib_libs_dir.mkdir(parents=True, exist_ok=True)
+            (contrib_libs_dir / "libQt5Gui.so").write_text("qt5", encoding="utf-8")
     else:
         for arg in rest:
             if arg.startswith("opencv-python-headless=="):
@@ -676,11 +679,15 @@ def _rewrite_sandbox_paths(script: str, sandbox: Path) -> str:
     fake_omni.mkdir(parents=True, exist_ok=True)
     fake_tmp.mkdir(parents=True, exist_ok=True)
     fake_vartmp.mkdir(parents=True, exist_ok=True)
-    return (
-        script.replace("/omni/workspace", fake_omni.as_posix())
-        .replace("/var/tmp", fake_vartmp.as_posix())  # noqa: S108
-        .replace("/tmp", fake_tmp.as_posix())  # noqa: S108
+    replacements = {
+        "/omni/workspace": fake_omni.as_posix(),
+        "/var/tmp": fake_vartmp.as_posix(),  # noqa: S108
+        "/tmp": fake_tmp.as_posix(),  # noqa: S108
+    }
+    pattern = re.compile(
+        "|".join(re.escape(key) for key in sorted(replacements, key=len, reverse=True)),
     )
+    return pattern.sub(lambda match: replacements[match.group(0)], script)
 
 
 def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
@@ -737,6 +744,7 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
         )
         assert final_state.get("opencv-python-headless") == "4.13.0.92"
         assert not (platlib / "opencv_python.libs").exists()
+        assert not (platlib / "opencv_contrib_python.libs").exists()
         assert (platlib / "cv2" / "variant.txt").read_text(
             encoding="utf-8",
         ) == "headless:4.13.0.92"
@@ -922,6 +930,7 @@ def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
         assert gui_res.returncode != 0, (
             f"{dockerfile_path} must reject GUI opencv-python in ## Dependencies"
         )
+        assert "GUI OpenCV distribution detected" in gui_res.stderr
 
         # Negative 2: Broken cv2 raising ImportError (e.g. missing libGL.so.1) must fail.
         state_file.write_text(
@@ -944,6 +953,7 @@ def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
         assert broken_res.returncode != 0, (
             f"{dockerfile_path} must fail when import cv2 raises ImportError"
         )
+        assert "libGL.so.1" in broken_res.stderr
 
         # Negative 3: cv2 leaking site-packages/cv2 into sys.path must fail.
         (cv2_dir / "__init__.py").write_text(
@@ -961,6 +971,7 @@ def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
         assert leak_res.returncode != 0, (
             f"{dockerfile_path} must fail when cv2 leaks into sys.path"
         )
+        assert "cv2 leaked into sys.path" in leak_res.stderr
 
         # Positive: clean headless cv2 passes import, sys.path check, and spawn child.
         (cv2_dir / "__init__.py").write_text("OK = True\n", encoding="utf-8")

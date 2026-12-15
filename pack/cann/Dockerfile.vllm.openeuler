@@ -521,7 +521,7 @@ EOT
             exit 1
         fi
         uv pip uninstall opencv-python opencv-contrib-python opencv-python-headless || true
-        rm -rf "${PLATLIB}"/cv2 "${PLATLIB}"/opencv_python*.libs
+        rm -rf "${PLATLIB}"/cv2 "${PLATLIB}"/opencv_python*.libs "${PLATLIB}"/opencv_contrib_python*.libs
         uv pip install --no-deps "opencv-python-headless==${CV2_HEADLESS_VER}"
     fi
 
