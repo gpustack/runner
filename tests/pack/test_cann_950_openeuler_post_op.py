@@ -1272,7 +1272,7 @@ def test_post_op_targets_match_real_runner_catalog_entries(tmp_path):
 def test_support_records_and_post_op_readme_ledger():
     readme_text = POST_OP_README.read_text(encoding="utf-8")
     expected_entry = (
-        "- [ ] 2026-12-13: Rebuild vLLM 0.30.0 (vllm-ascend 0.30.0.post2) and 0.32.0 "
+        "- [x] 2026-12-13: Rebuild vLLM 0.30.0 (vllm-ascend 0.30.0.post2) and 0.32.0 "
         "(vllm-ascend 0.32.0rc1) for CANN 9.2 950 (A5) on openEuler 24.03 base images."
     )
     assert expected_entry in readme_text
