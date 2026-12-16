@@ -62,6 +62,8 @@ uv run mkdocs build --strict
 Use focused tests while editing, then the full suite at integration checkpoints.
 Add behavior tests with positive and negative cases. Confirm a new rejection gate rejects a known bad input.
 Assert observable results, rather than wording, counts, or implementation structure alone.
+Fixtures stay at the logic level: execute recipe scripts with self-contained fakes, and
+never assert repository documentation state or the presence of code segments in repository files.
 Use local HTTP, MCP, registry, and GitHub fixtures with fake credentials.
 Keep temporary settings, logs, and fixtures containing credentials outside tracked paths.
 Offline tests must not call paid models, write to GitHub, build service images, run Pack, or require GPUs.

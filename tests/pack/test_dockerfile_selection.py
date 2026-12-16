@@ -902,15 +902,6 @@ def test_multi_runtime_rocm_matrix_expansion(tmp_path):
         assert output["manifest_jobs"][job["tag"]] == [job["platform_tag"]]
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["Makefile", "pack/expand_matrix.sh", ".github/workflows/pack.yml"],
-)
-def test_build_entry_point_calls_shared_resolver(path):
-    content = (REPO_ROOT / path).read_text(encoding="utf-8")
-    assert "resolve_dockerfile.sh" in content
-
-
 @pytest.mark.parametrize("entry_point", ["make", "workflow"])
 @pytest.mark.parametrize("operation", ["", "repair"])
 @pytest.mark.parametrize("flavor", ["", "openeuler"])
