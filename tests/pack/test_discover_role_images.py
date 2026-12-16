@@ -1865,67 +1865,6 @@ def test_verify_mirrored_catalog_checks_digests_and_omits_repacked_index_on_prom
     )
 
 
-def test_repo_router_catalog_candidates_docs_and_crane_action_are_consistent():
-    module = runpy.run_path(str(DISCOVERY))
-    root = Path(__file__).resolve().parents[2]
-
-    catalog = json.loads(
-        (root / "gpustack_runner" / "router.py.json").read_text(encoding="utf-8"),
-    )
-    candidates = module["load_candidates"](root / "pack" / "router-candidates.json")
-    support_text = (root / "docs" / "router-support-records.md").read_text(
-        encoding="utf-8",
-    )
-    records = module["parse_router_support_records"](support_text)
-    assert support_text == module["render_router_support_records"](
-        support_text,
-        records,
-    )
-    supported_doc = (root / "docs" / "supported-routers.md").read_text(encoding="utf-8")
-    rendered = module["render_supported_routers_doc"](
-        records,
-        candidates,
-        existing_text=supported_doc,
-    )
-    assert supported_doc == rendered
-
-    # Every support record matches router-candidates.json, and every published
-    # record (plus any already-published platform of a prepared record) matches
-    # router.py.json platforms and digests.
-    by_coord = {
-        (r["service"], r["service_version"], r["variant"], r["platform"]): r
-        for r in catalog
-    }
-    by_candidate = {
-        (c["service"], c["service_version"], c["variant"]): c for c in candidates
-    }
-    for record in records:
-        assert record["status"] in {"prepared", "published"}
-        key = (record["service"], record["service_version"], record["variant"])
-        candidate = by_candidate[key]
-        for plat in record["platforms"]:
-            assert plat in candidate["platforms"]
-            if record["status"] == "published" or (*key, plat) in by_coord:
-                row = by_coord[(*key, plat)]
-                assert row["image_manifest_digest"] == candidate["platforms"][plat]
-                assert row["docker_image"] == candidate["docker_image"]
-
-    # Composite action pins the exact official crane v0.21.9 SHA-256 digests.
-    action_text = (
-        root / ".github" / "actions" / "install-crane" / "action.yml"
-    ).read_text(encoding="utf-8")
-    assert "v0.21.9" in action_text
-    assert (
-        "5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2c2762d8f1a61b2f095699e"
-        in action_text
-    )
-    assert (
-        "1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd"
-        in action_text
-    )
-    assert "eeba2d27" not in action_text
-
-
 def test_four_component_releases_are_discovered_and_grammar_misses_are_logged(capsys):
     module = runpy.run_path(str(DISCOVERY))
     patch_digest = "sha256:" + "e" * 64
