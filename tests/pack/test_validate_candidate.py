@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from packaging.version import Version
 
 # Subprocess calls invoke fixed git and bash binaries on temporary candidate directories.
 # ruff: noqa: S603
@@ -631,14 +632,16 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
             encoding="utf-8",
         )
 
-    def _drop_support_row(cand: Path, engine: str) -> None:
+    def _drop_support_row(cand: Path, engine: str, service: str = "vllm") -> None:
         support_records = cand / "docs" / "support-records.md"
         lines = support_records.read_text(encoding="utf-8").splitlines()
         filtered = [
             line
             for line in lines
             if not (
-                "| cuda |" in line and "| vllm |" in line and f"| {engine} |" in line
+                "| cuda |" in line
+                and f"| {service} |" in line
+                and f"| {engine} |" in line
             )
         ]
         support_records.write_text("\n".join(filtered) + "\n", encoding="utf-8")
@@ -693,6 +696,20 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
     cand = _clone_candidate(baseline_template, tmp_path / "no_catalog")
     shutil.rmtree(cand / ".git")
     _pin_ready(cand)
+    # The pack run may have already measured and promoted this engine; strip
+    # its catalog rows so the unmeasured state is the fixture's own.
+    _write_catalog(
+        cand,
+        [
+            item
+            for item in _catalog_rows(cand)
+            if not (
+                item.get("backend") == "cuda"
+                and item.get("service") == "vllm"
+                and item.get("service_version") == ready_engine
+            )
+        ],
+    )
     _drop_support_row(cand, ready_engine)
     with pytest.raises(
         vc_mod.ValidationError,
@@ -700,12 +717,20 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
     ):
         vc_mod.validate_candidate(cand)
 
-    # Moving the engine forward does not retire the published history: the
-    # latest measured published row must keep its support record.
+    # The latest measured published row cannot be dropped, whichever engine
+    # currently holds that title. A subscription without a ready engine is the
+    # deterministic trigger: a pack run may promote the ready engine's row,
+    # which makes the ready gate answer first for that subscription instead.
+    measured_engines = [
+        item.get("service_version")
+        for item in _catalog_rows(baseline_template)
+        if item.get("backend") == "cuda" and item.get("service") == "sglang"
+    ]
+    assert measured_engines, "fixture needs measured cuda/sglang catalog rows"
+    latest_engine = str(max(measured_engines, key=lambda v: Version(str(v))))
     cand = _clone_candidate(baseline_template, tmp_path / "published_history")
     shutil.rmtree(cand / ".git")
-    _pin_ready(cand)
-    _drop_support_row(cand, "0.34.0")
+    _drop_support_row(cand, latest_engine, service="sglang")
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"latest measured published support record missing",
