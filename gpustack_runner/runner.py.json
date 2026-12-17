@@ -3025,12 +3025,15 @@
       "flashinfer-python": "0.7.3",
       "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.14",
+      "nixl": "1.5.2",
+      "nixl-cu12": "1.5.2",
+      "nixl-cu13": "1.5.2",
       "ray": "2.54.0",
       "runai-model-streamer": "0.17.3",
       "torch": "2.14.0",
       "transformers": "5.22.2",
       "vllm": "0.34.0",
-      "vllm-omni": "0.34.0rc1",
+      "vllm-omni": "0.34.0",
       "vllm-router": "0.1.17"
     }
   },
@@ -3049,12 +3052,15 @@
       "flashinfer-python": "0.7.3",
       "lmcache": "0.5.6",
       "mooncake-transfer-engine": "0.3.14",
+      "nixl": "1.5.2",
+      "nixl-cu12": "1.5.2",
+      "nixl-cu13": "1.5.2",
       "ray": "2.54.0",
       "runai-model-streamer": "0.17.3",
       "torch": "2.14.0",
       "transformers": "5.22.2",
       "vllm": "0.34.0",
-      "vllm-omni": "0.34.0rc2.dev0+g709dc427e.d20261120",
+      "vllm-omni": "0.34.1.dev0+g06a28821a.d20261217",
       "vllm-router": "0.1.17"
     }
   },
