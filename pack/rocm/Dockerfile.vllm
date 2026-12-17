@@ -1,24 +1,30 @@
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.14
 ARG CMAKE_MAX_JOBS
-ARG ROCM_VERSION=10.0.0
+ARG ROCM_VERSION=10.1.0
 ARG ROCM_ARCHS
-ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.34.0
-ARG VLLM_VERSION=0.34.0
+ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.35.0
+ARG VLLM_VERSION=0.35.0
 ARG VLLM_TORCH_VERSION=2.13.0
 ARG VLLM_TORCH_ROCM_VERSION=${ROCM_VERSION}
 ## The ROCm base ships no lmcache of its own, so it is always built from source here.
-## Keep in sync with the CUDA and SGLang pins —— see pack/cuda/Dockerfile.vllm.
-ARG VLLM_LMCACHE_VERSION=0.5.6
-## vLLM 0.34.0 pins mooncake-transfer-engine >= 0.3.14 (vllm#65576); v0.3.14
-## ships the mooncake-transfer-engine-rocm wheel. Upstream's HIP wheel uses
-## libamdhip64.so.7 and libhsa-runtime64.so.1, also present in TheRock 10.0.
-## Inspect native loading in the published image.
+## vLLM 0.35.0's connector lock pins lmcache == 0.5.7.post1
+## (requirements/kv_connectors.txt). PyPI publishes only the post1 metadata
+## release of the same v0.5.7 git tag this recipe builds from, so the pin
+## records the tag. Keep in sync with the CUDA and SGLang pins —— see
+## pack/cuda/Dockerfile.vllm.
+ARG VLLM_LMCACHE_VERSION=0.5.7
+## vLLM 0.35.0 still pins mooncake-transfer-engine-rocm == 0.3.14
+## (requirements/rocm.txt); v0.3.14 ships the cp314 wheel the Python 3.14
+## base needs. Upstream's HIP wheel uses libamdhip64.so.7 and
+## libhsa-runtime64.so.1, present in the TheRock 10.0 base; re-inspect
+## native loading in the published TheRock 10.1 image.
 ARG VLLM_MOONCAKE_VERSION=0.3.14
-## vLLM Omni v0.34.0 (commit 06a28821): the rc1 tag still pins model_runner v1
-## in its built-in deploy profiles while vLLM 0.34 removed the V1 runner, so
-## speech/omni deployments crash-loop at config resolution on ROCm
-## (gpustack/gpustack#7223). Keep in sync with the CUDA and CANN pins.
-ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846
+## vLLM Omni v0.35.0rc1 (commit 3c25397f): the release aligned with vLLM
+## 0.35.0. Its config layer now warns and ignores the retired model_runner
+## profile settings that crashed vLLM 0.34's rc1 tag at config resolution on
+## ROCm (gpustack/gpustack#7223). Keep in sync with the CUDA pin; CANN stays
+## on the vLLM 0.34-aligned commit until its plugin engine line moves.
+ARG VLLM_OMNI_COMMIT=3c25397fae0dad53c8c6fbadc8b569dfaf830af4
 
 FROM ${VLLM_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -295,11 +301,16 @@ RUN <<EOF
     # Ray
 
     # Install Ray Client and Default.
-    # Pinned to 2.54.0: ray 2.55 (ray-project/ray#61029) breaks distributed
-    # ray.init when the driver has no co-located raylet (gpustack split containers).
+    # Ray 2.56.1: the ROCm series vLLM 0.35 declares (requirements/test/rocm.in
+    # ray[default]>=2.56.0,<2.57, matching the CUDA/CPU test series) and the
+    # first line whose wheels cover the base's Python 3.14. ray >= 2.55
+    # (ray-project/ray#61029) removed the arbitrary-node driver-connect
+    # fallback gpustack split containers depend on; the patch under
+    # /workspace/patches/ray restores it until the gpustack deployment
+    # co-locates the raylet with the driver.
     # cgraph only adds CUDA CuPy, which overwrites the base image's HIP CuPy.
     # Ray's graph code is included without the extra; preserve the base's CuPy.
-    RAY_VERSION=2.54.0
+    RAY_VERSION=2.56.1
     cat <<EOT >/tmp/requirements.txt
 ray[client]==${RAY_VERSION}
 ray[default]==${RAY_VERSION}
@@ -414,6 +425,12 @@ RUN --mount=type=bind,target=/workspace,rw <<EOF
         pushd $(pip show vllm_omni | grep Location: | cut -d" " -f 2) \
             && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done; \
     fi
+    # Fail the build rather than ship an image whose ray still refuses
+    # split-container drivers: patch exit status plus the marker grep cover
+    # application and the restored fallback in one step.
+    pushd $(pip show ray | grep Location: | cut -d" " -f 2) \
+        && for f in /workspace/patches/ray/*.patch; do patch -p1 < "$f" || exit 1; done \
+        && grep -q "ray-project/ray#61029" ray/_private/services.py
 EOF
 
 ## Dependencies
@@ -428,14 +445,15 @@ librosa
 soundfile
 mistral_common[audio]
 
-# petit extras
-petit-kernel
-
 # tokenizer extras
 fastokens==0.3.6
 EOT
     uv pip install \
         -r /tmp/requirements.txt
+
+    # petit extras dropped at the Python 3.14 base: petit-kernel 0.0.5 ships
+    # only cp310/cp312 wheels with no sdist and no GitHub release assets, so
+    # it cannot install at all. Re-add when upstream publishes cp314 wheels.
 
     # Cleanup
     rm -rf /var/tmp/* \

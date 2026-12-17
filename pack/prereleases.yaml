@@ -3,7 +3,9 @@
 # combination. Auto-sync reads this list from the frozen default checkout,
 # so a proposal cannot grant itself permission.
 # Valid keys: lmcache, mooncake, lmcache-ascend, vllm-omni, diffusers,
-# vllm-ascend (the CANN plugin).
+# vllm-ascend (the CANN plugin), ray. Ray is intentionally NOT whitelisted
+# below: recipe ray pins must stay on stable releases (checked by
+# validate_candidate), sourced from the engine's declared ray series.
 packages:
   - lmcache
   - lmcache-ascend

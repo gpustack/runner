@@ -5,12 +5,12 @@
     {
       "path": ".auto-sync/checks",
       "kind": "directory",
-      "sha256": "3cca4ad6638cd23fcf100c78c680484f6b2038a63db0597f62808d53dce588b4"
+      "sha256": "d18b5ce3f99772f2dde96090df6fc3924677e16567834b5972b92ab939e68311"
     },
     {
       "path": ".auto-sync/instructions.md",
       "kind": "file",
-      "sha256": "cb13d6918e528dabdbd972d98f422edf65379b6549d05e6c69b1ccf3019c31c4"
+      "sha256": "ffaba4626f8c7e69e4a4efc48590d1b02153fa00485d8ae0c3e78583e22661c2"
     }
   ]
 }

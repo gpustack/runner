@@ -1,0 +1,50 @@
+--- a/ray/_private/services.py	2026-12-17 17:04:27
++++ b/ray/_private/services.py	2026-12-17 17:59:01
+@@ -539,6 +539,10 @@
+     start_time = time.time()
+     possible_node_ids = []
+     filtered_node_to_connect_infos = []
++    # gpustack split containers: the driver has no co-located raylet. Keep
++    # ray <= 2.54 behavior for drivers that did not request a specific node,
++    # instead of failing ray.init (ray-project/ray#61029).
++    explicit_filters = any((node_ip_address, node_name, temp_dir))
+     while not possible_node_ids or not filtered_node_to_connect_infos:
+         time_left = timeout_seconds - (time.time() - start_time)
+         if time_left <= 0:
+@@ -547,6 +551,8 @@
+         possible_node_ids = find_node_ids()
+         # no need to make gcs call if raylets are not ready yet
+         if len(possible_node_ids) == 0:
++            if not explicit_filters and time.time() - start_time > 5:
++                break
+             time.sleep(1)
+             continue
+ 
+@@ -583,9 +589,24 @@
+     if not filtered_node_to_connect_infos:
+         attrs = [node_ip_address, node_name, temp_dir]
+         attrs_str = ", ".join(f"{attr}" for attr in attrs if attr is not None)
+-        raise RuntimeError(
+-            f"No node info found matching attributes: '{attrs_str}' when trying to resolve node to connect to."
+-        )
++        if not explicit_filters:
++            # ray <= 2.54 connected a driver without a co-located raylet to
++            # the head node of the cluster; preserve that path for gpustack
++            # split-container drivers (ray-project/ray#61029).
++            node_to_connect_infos = gcs_client.get_all_node_info(
++                timeout=ray_constants.GCS_SERVER_REQUEST_TIMEOUT_SECONDS,
++                state_filter=GcsNodeInfo.GcsNodeState.ALIVE,
++            ).values()
++            for node_info in node_to_connect_infos:
++                if node_info.is_head_node:
++                    node_to_connect_info = node_info
++                    break
++            if node_to_connect_info is None and node_to_connect_infos:
++                node_to_connect_info = next(iter(node_to_connect_infos))
++        if node_to_connect_info is None:
++            raise RuntimeError(
++                f"No node info found matching attributes: '{attrs_str}' when trying to resolve node to connect to."
++            )
+ 
+     # Prioritize head node if available
+     for node_info in filtered_node_to_connect_infos:
