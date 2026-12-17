@@ -101,6 +101,7 @@ CANONICAL_PACKAGES = {
     "vllm-omni",
     "diffusers",
     "vllm-ascend",
+    "ray",
 }
 CANN_ALIASES = {
     "950": "950",
@@ -2101,6 +2102,26 @@ def _validate_vllm_fastokens_parity(dockerfile_texts: dict[str, str]) -> None:
     )
 
 
+# Version operands inside a ray requirement spec, e.g. "ray[client]>=2.47.1,<=2.48.0".
+_RAY_SPEC_VERSION_RE = re.compile(r"(?:==|>=|<=|!=|~=|>|<)([^,\s]+)")
+
+
+def _validate_ray_pins_stable(dockerfile_texts: dict[str, str]) -> None:
+    """Ray pins must be stable releases; `ray` is never a prerelease key."""
+    for rel in VLLM_FASTOKENS_DOCKERFILES:
+        pins = _extract_ray_pins(dockerfile_texts[rel], rel)
+        versions: set[str] = set()
+        for spec in pins.values():
+            versions.update(_RAY_SPEC_VERSION_RE.findall(spec))
+        for version in sorted(versions):
+            parsed = _parse_bare_pep440(version, f"{rel} ray pin")
+            _require(
+                not parsed.is_prerelease and not parsed.is_devrelease,
+                f"{rel} ray pin {version!r} must be a stable release; "
+                "prerelease ray is not whitelisted in pack/prereleases.yaml",
+            )
+
+
 def _validate_companion_arg(
     arg_key: str,
     val: str,
@@ -2221,6 +2242,7 @@ def _validate_dockerfiles_and_patches(
         dockerfile_explicit,
     )
     _validate_vllm_fastokens_parity(dockerfile_texts)
+    _validate_ray_pins_stable(dockerfile_texts)
     _validate_cann_vllm_os_policy(rules, dockerfile_args)
 
     for rule in rules:
@@ -2340,7 +2362,7 @@ def _validate_dockerfiles_and_patches(
                 if subdir == "sglang"
                 else (
                     "vllm"
-                    if subdir in {"vllm", "vllm_omni"}
+                    if subdir in {"vllm", "vllm_omni", "ray"}
                     or (backend == "cann" and subdir == "vllm_ascend")
                     else None
                 )

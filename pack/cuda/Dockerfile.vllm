@@ -1,22 +1,27 @@
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.14
 ARG CMAKE_MAX_JOBS
-ARG CUDA_VERSION=13.0.3
+ARG CUDA_VERSION=13.2.1
 ARG CUDA_ARCHS
-ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v0.34.0
-ARG VLLM_VERSION=0.34.0
+ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v0.35.0
+ARG VLLM_VERSION=0.35.0
 ARG VLLM_TORCH_VERSION=2.14.0
 ARG VLLM_TORCH_CUDA_VERSION=${CUDA_VERSION}
 ## Built from source, replacing the base's own lmcache: that one is a PyPI wheel compiled
 ## against lmcache's build-time torch pin, which need not match the torch this base ships, and
 ## on a mismatch lmcache silently degrades to its torch baseline (vllm-project/vllm#53424).
-## Keep in sync with the ROCm and SGLang pins —— the MP wire protocol has no version handshake.
-ARG VLLM_LMCACHE_VERSION=0.5.6
+## vLLM 0.35.0's connector lock pins lmcache == 0.5.7.post1
+## (requirements/kv_connectors.txt). PyPI publishes only the post1 metadata
+## release of the same v0.5.7 git tag this recipe builds from, so the pin
+## records the tag. Keep in sync with the ROCm and SGLang pins —— the MP
+## wire protocol has no version handshake.
+ARG VLLM_LMCACHE_VERSION=0.5.7
 ARG VLLM_ROUTER_VERSION=0.1.17
-## vLLM Omni v0.34.0 (commit 06a28821): the rc1 tag still pins model_runner v1
-## in its built-in deploy profiles while vLLM 0.34 removed the V1 runner, so
-## affected profiles fail at config resolution. Keep in sync with the ROCm and
-## CANN pins.
-ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846
+## vLLM Omni v0.35.0rc1 (commit 3c25397f): the release aligned with vLLM
+## 0.35.0. Its config layer now warns and ignores the retired model_runner
+## profile settings that crashed vLLM 0.34's rc1 tag at config resolution.
+## Keep in sync with the ROCm pin; CANN stays on the vLLM 0.34-aligned
+## commit until its plugin engine line moves.
+ARG VLLM_OMNI_COMMIT=3c25397fae0dad53c8c6fbadc8b569dfaf830af4
 ## Empty means keep the base's torchcodec. The cu129 base bundles a
 ## torchcodec wheel built against CUDA 13, whose libtorchcodec_image.so needs
 ## libnvrtc/libcudart .so.13 and crashes `vllm serve` at import
@@ -329,9 +334,14 @@ RUN <<EOF
     # Ray
 
     # Install Ray Client and Default.
-    # Pinned to 2.54.0: ray 2.55 (ray-project/ray#61029) breaks distributed
-    # ray.init when the driver has no co-located raylet (gpustack split containers).
-    RAY_VERSION=2.54.0
+    # Ray 2.56.1: the series vLLM 0.35 declares (requirements/test/cuda.in
+    # ray[default]>=2.56.0,<2.57 and the sharded-RDT guard RDT_MIN_RAY_VERSION
+    # 2.56.0) and the first line whose wheels cover the base's Python 3.14.
+    # ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node
+    # driver-connect fallback gpustack split containers depend on; the patch
+    # under /workspace/patches/ray restores it until the gpustack deployment
+    # co-locates the raylet with the driver.
+    RAY_VERSION=2.56.1
     cat <<EOT >/tmp/requirements.txt
 ray[cgraph]==${RAY_VERSION}
 ray[client]==${RAY_VERSION}
@@ -474,6 +484,12 @@ RUN --mount=type=bind,target=/workspace,rw <<EOF
         pushd $(pip show vllm_omni | grep Location: | cut -d" " -f 2) \
             && patch -p1 < /workspace/patches/vllm_omni/*.patch; \
     fi
+    # Fail the build rather than ship an image whose ray still refuses
+    # split-container drivers: patch exit status plus the marker grep cover
+    # application and the restored fallback in one step.
+    pushd $(pip show ray | grep Location: | cut -d" " -f 2) \
+        && for f in /workspace/patches/ray/*.patch; do patch -p1 < "$f" || exit 1; done \
+        && grep -q "ray-project/ray#61029" ray/_private/services.py
 EOF
 
 ## Dependencies

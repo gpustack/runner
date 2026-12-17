@@ -620,53 +620,95 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
     baseline_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    def _pin_ready(cand: Path) -> None:
+        # The live proposal tracks the synced catalog; pin the ready state under
+        # test so the fixture does not depend on the published history.
+        proposal_path = cand / ".auto-sync" / "proposal.json"
+        proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+        proposal["subscriptions"]["cuda/vllm"]["status"] = "ready"
+        proposal_path.write_text(
+            json.dumps(proposal, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    def _drop_support_row(cand: Path, engine: str) -> None:
+        support_records = cand / "docs" / "support-records.md"
+        lines = support_records.read_text(encoding="utf-8").splitlines()
+        filtered = [
+            line
+            for line in lines
+            if not (
+                "| cuda |" in line and "| vllm |" in line and f"| {engine} |" in line
+            )
+        ]
+        support_records.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+
+    def _catalog_rows(cand: Path) -> list[dict[str, object]]:
+        catalog_path = cand / "gpustack_runner" / "runner.py.json"
+        return json.loads(catalog_path.read_text(encoding="utf-8"))
+
+    def _write_catalog(cand: Path, catalog: list[dict[str, object]]) -> None:
+        catalog_path = cand / "gpustack_runner" / "runner.py.json"
+        catalog_path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+
+    # Baseline on main carries the ready subscription with its prepared row.
+    cand = _clone_candidate(baseline_template, tmp_path / "baseline")
     shutil.rmtree(cand / ".git")
-
-    # The live proposal marks cuda/vllm unchanged once 0.34.0 is published; pin the
-    # ready state under test so the fixture does not track the synced catalog.
-    proposal_path = cand / ".auto-sync" / "proposal.json"
-    proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
-    proposal["subscriptions"]["cuda/vllm"]["status"] = "ready"
-    proposal_path.write_text(json.dumps(proposal, indent=2) + "\n", encoding="utf-8")
-
-    # Baseline on main may carry ready subscriptions already promoted to published.
+    _pin_ready(cand)
     vc_mod.validate_candidate(cand)
 
-    # Removing the support row while keeping the published catalog entry should
-    # report that either 'prepared' or 'published' is required.
-    support_records = cand / "docs" / "support-records.md"
-    lines = support_records.read_text(encoding="utf-8").splitlines()
-    filtered = [
-        line
-        for line in lines
-        if not ("| cuda |" in line and "| vllm |" in line and "| 0.34.0 |" in line)
-    ]
-    support_records.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    ready_engine = str(
+        json.loads(
+            (cand / ".auto-sync" / "proposal.json").read_text(encoding="utf-8"),
+        )["subscriptions"]["cuda/vllm"]["engine_version"],
+    )
 
+    # With a measured published catalog row for the ready engine but no
+    # support row, the gate accepts either 'prepared' or 'published'.
+    cand = _clone_candidate(baseline_template, tmp_path / "published_catalog")
+    shutil.rmtree(cand / ".git")
+    _pin_ready(cand)
+    catalog = _catalog_rows(cand)
+    measured = next(
+        (
+            dict(item, service_version=ready_engine)
+            for item in catalog
+            if item.get("backend") == "cuda"
+            and item.get("service") == "vllm"
+            and item.get("service_version") == "0.34.0"
+        ),
+        None,
+    )
+    assert measured is not None, "fixture needs a cuda/vllm catalog row to clone"
+    _write_catalog(cand, [*catalog, measured])
+    _drop_support_row(cand, ready_engine)
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"requires at least one 'prepared' or 'published' row",
     ):
         vc_mod.validate_candidate(cand)
 
-    # Removing the catalog entry as well must still fail the missing-'prepared' gate.
-    catalog_path = cand / "gpustack_runner" / "runner.py.json"
-    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    catalog = [
-        item
-        for item in catalog
-        if not (
-            item.get("backend") == "cuda"
-            and item.get("service") == "vllm"
-            and item.get("service_version") == "0.34.0"
-        )
-    ]
-    catalog_path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
-
+    # Without the measured row the engine is unmeasured, so only a 'prepared'
+    # support row satisfies the ready gate.
+    cand = _clone_candidate(baseline_template, tmp_path / "no_catalog")
+    shutil.rmtree(cand / ".git")
+    _pin_ready(cand)
+    _drop_support_row(cand, ready_engine)
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"requires at least one 'prepared' row",
+    ):
+        vc_mod.validate_candidate(cand)
+
+    # Moving the engine forward does not retire the published history: the
+    # latest measured published row must keep its support record.
+    cand = _clone_candidate(baseline_template, tmp_path / "published_history")
+    shutil.rmtree(cand / ".git")
+    _pin_ready(cand)
+    _drop_support_row(cand, "0.34.0")
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"latest measured published support record missing",
     ):
         vc_mod.validate_candidate(cand)
 
@@ -1155,6 +1197,108 @@ def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
         encoding="utf-8",
     )
     with pytest.raises(vc_mod.ValidationError, match=r"carries no symbol-pairing gate"):
+        vc_mod.validate_candidate(cand)
+
+
+def test_ray_pins_must_be_stable_rejects_prereleases(
+    baseline_template: Path,
+    tmp_path: Path,
+) -> None:
+    # Positive: the recorded stable ray holds pass unchanged.
+    cand = _clone_candidate(baseline_template, tmp_path / "baseline")
+    shutil.rmtree(cand / ".git")
+    vc_mod.validate_candidate(cand)
+
+    # Negative: a prerelease RAY_VERSION heredoc pin is rejected.
+    cand = _clone_candidate(baseline_template, tmp_path / "cuda_prerelease")
+    shutil.rmtree(cand / ".git")
+    dockerfile = cand / "pack" / "cuda" / "Dockerfile.vllm"
+    text = dockerfile.read_text(encoding="utf-8")
+    assert "RAY_VERSION=2.56.1" in text
+    dockerfile.write_text(
+        text.replace("RAY_VERSION=2.56.1", "RAY_VERSION=2.58.2rc0", 1),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"ray pin '2\.58\.2rc0' must be a stable release",
+    ):
+        vc_mod.validate_candidate(cand)
+
+    # Negative: a prerelease bound in the CANN inline range is rejected on
+    # both flavor Dockerfiles, which must stay in lockstep.
+    cand = _clone_candidate(baseline_template, tmp_path / "cann_prerelease")
+    shutil.rmtree(cand / ".git")
+    for rel in ("pack/cann/Dockerfile.vllm", "pack/cann/Dockerfile.vllm.openeuler"):
+        dockerfile = cand / rel
+        text = dockerfile.read_text(encoding="utf-8")
+        assert "ray[client]>=2.47.1,<=2.48.0" in text
+        assert "ray[default]>=2.47.1,<=2.48.0" in text
+        dockerfile.write_text(
+            text.replace("<=2.48.0", "<=2.49.0rc1"),
+            encoding="utf-8",
+        )
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"ray pin '2\.49\.0rc1' must be a stable release",
+    ):
+        vc_mod.validate_candidate(cand)
+
+
+def test_ray_canonical_package_key_accepted_and_alias_names_rejected(
+    baseline_template: Path,
+    tmp_path: Path,
+) -> None:
+    def _mutate_ray_package(proposal: object, name: str, version: str) -> None:
+        raw_subs = proposal["subscriptions"]  # type: ignore[index]
+        subs = (
+            [("cuda/vllm", raw_subs["cuda/vllm"])]
+            if isinstance(raw_subs, dict)
+            else [
+                (item.get("subscription"), item)
+                for item in raw_subs
+                if item.get("subscription") == "cuda/vllm"
+            ]
+        )
+        assert subs, "cuda/vllm subscription missing from baseline proposal"
+        _, entry_container = subs[0]
+        packages = entry_container["packages"]
+        ray_entries = [p for p in packages if p.get("name") == "ray"]
+        assert ray_entries, "baseline proposal must carry the real ray entry"
+        ray_entries[0]["name"] = name
+        ray_entries[0]["version"] = version
+
+    def _write(cand: Path, name: str, version: str) -> None:
+        proposal_file = cand / ".auto-sync" / "proposal.json"
+        proposal = json.loads(proposal_file.read_text(encoding="utf-8"))
+        _mutate_ray_package(proposal, name, version)
+        proposal_file.write_text(
+            json.dumps(proposal, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    # Positive: the baseline's real ray entry (canonical key, stable
+    # version) validates as-is.
+    cand = _clone_candidate(baseline_template, tmp_path / "canonical_ray")
+    shutil.rmtree(cand / ".git")
+    vc_mod.validate_candidate(cand)
+
+    # Negative: a distribution alias is not a canonical key.
+    cand = _clone_candidate(baseline_template, tmp_path / "alias_name")
+    shutil.rmtree(cand / ".git")
+    _write(cand, "ray-core", "2.56.1")
+    with pytest.raises(vc_mod.ValidationError, match=r"unknown package name"):
+        vc_mod.validate_candidate(cand)
+
+    # Negative: a prerelease ray version is never whitelisted in
+    # pack/prereleases.yaml.
+    cand = _clone_candidate(baseline_template, tmp_path / "prerelease_version")
+    shutil.rmtree(cand / ".git")
+    _write(cand, "ray", "2.62.0rc0")
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"prerelease .* is not whitelisted",
+    ):
         vc_mod.validate_candidate(cand)
 
 

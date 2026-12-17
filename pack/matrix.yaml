@@ -133,10 +133,10 @@ rules:
   # AMD ROCm
   #
 
-  ## AMD ROCm 10.0.0 (TheRock SDK); vLLM 0.34.0
-  ## vllm-project/vllm#61939 dropped the ROCm 7.2 wheels and -rocm72 image tags,
-  ## so vLLM 0.34.0 publishes the ROCm 10.0 line only (tag v0.34.0, also
-  ## mirrored as v0.34.0-rocm100).
+  ## AMD ROCm 10.1.0 (TheRock SDK); vLLM 0.35.0
+  ## vllm-project/vllm#61939 dropped the ROCm 7.2 wheels and -rocm72 image tags;
+  ## vLLM 0.35.0 publishes the ROCm 10.1 TheRock line only (tag v0.35.0,
+  ## torch 2.13.0+rocm10.1.0, Python 3.14).
   ##
   - backend: "rocm"
     services:
@@ -144,9 +144,9 @@ rules:
     platforms:
       - "linux/amd64"
     args:
-      - "ROCM_VERSION=10.0.0"
-      - "VLLM_VERSION=0.34.0"
-      - "VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.34.0"
+      - "ROCM_VERSION=10.1.0"
+      - "VLLM_VERSION=0.35.0"
+      - "VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.35.0"
   ## AMD ROCm 7.2.3 (retired at vLLM 0.34.0)
   ## vLLM 0.34.0 ships ROCm 10.0-only wheels and images; the -rocm72 tags are
   ## no longer published (vllm-project/vllm#61939). Re-add this rule when
@@ -171,15 +171,15 @@ rules:
   # NVIDIA CUDA
   #
 
-  ## NVIDIA CUDA 13.0.1
+  ## NVIDIA CUDA 13.2.1
   ##
   - backend: "cuda"
     services:
       - "vllm"
     args:
-      - "CUDA_VERSION=13.0.3"
-      - "VLLM_VERSION=0.34.0"
-      - "VLLM_BASE_IMAGE=vllm/vllm-openai:v0.34.0"
+      - "CUDA_VERSION=13.2.1"
+      - "VLLM_VERSION=0.35.0"
+      - "VLLM_BASE_IMAGE=vllm/vllm-openai:v0.35.0"
   ## NVIDIA CUDA 13.0.3 - SGLang 1.0.0
   ## (upstream publishes no cu129 image, so only the cu130 rule remains)
   ##

@@ -9,9 +9,10 @@ ARG SGLANG_TORCH_CUDA_VERSION=${CUDA_VERSION}
 ## Keep >= 0.4.6 and in sync with the ROCm and vLLM pins: SGLang 1.0's
 ## mem_cache/storage/lmcache/lmcache_unified_radix_cache.py imports
 ## `lmcache.integration.sglang.lmcache_mp_metadata` and `unified_lmcache_mp_connector`,
-## both shipped by 0.5.6, and the MP wire protocol has no version handshake. The SGLang
-## base ships no lmcache, so it is always built from source.
-ARG SGLANG_LMCACHE_VERSION=0.5.6
+## both carried by 0.5.7 with the signatures SGLang 1.0.0 calls unchanged, and the
+## MP wire protocol has no version handshake. The SGLang base ships no lmcache,
+## so it is always built from source.
+ARG SGLANG_LMCACHE_VERSION=0.5.7
 ARG SGLANG_NVIDIA_HPCX_VERSION=2.24.1_cuda13
 ARG SGLANG_AWS_EFA_VERSION=1.46.0
 

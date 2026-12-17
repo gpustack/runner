@@ -1,38 +1,49 @@
 {
   "schema_version": 1,
-  "summary": "vLLM v0.35.0 is available upstream but stays blocked for cuda/vllm and rocm/vllm: every v0.35.0 release image moves from Python 3.12 to Python 3.14 (docker/versions.json pins PYTHON_VERSION 3.14 for the default CUDA 13.2.1 build, and the ROCm 10.1 TheRock stack in docker/Dockerfile.rocm_base pins ARG PYTHON_VERSION=3.14) while the recipes' recorded ray 2.54.0 pin supports only Python 3.10-3.13 (SUPPORTED_PYTHONS in ray-2.54.0 python/setup.py, no cp314 wheels, build() refuses Python 3.14) and every ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init when the driver has no co-located raylet (gpustack split containers; the ray PR itself calls the change deliberate), with Python 3.14 support only arriving in ray 2.61.0 (SUPPORTED_PYTHONS adds (3,14)), which still carries it and remains ray's newest release (2026-12-05), so the 0.35 line stays unbuildable; vllm-omni has since published v0.35.0rc1 (a prerelease aligned with vLLM 0.35.0), so omni is no longer the missing piece. Both recipes stay at vLLM 0.34.0 with LMCache 0.5.6 identical across all four CUDA/ROCm recipes, vllm-omni at the v0.34.0 tag commit 06a28821 - the pin now recorded in all four vLLM Dockerfiles and measured in the republished cuda 13.0 / rocm 10.0 vLLM 0.34.0 images (vllm-omni 0.34.0 and 0.34.1.dev0+g06a28821a.d20261217 builds), with vllm_omni/patch.py byte-identical at the older rc1-tag pin 709dc427 so the omni patches apply unchanged - and vllm-router 0.1.17 (v0.1.18's notes state PyPI has no distribution; v0.1.18.1, published 2026-12-15, reports an installable Python package, but the router bump rides the blocked engine line and 0.1.17 is the pin measured in every published 0.34.0 image). SGLang is up_to_date at v1.0.0 and vllm-ascend's newest releases (v0.30.0.post1/.post2) sit on the 0.30 line below the published v0.34.0rc1 base, so cuda/sglang, rocm/sglang, cann/vllm (LMCache still disabled: LMCache-Ascend v0.5.9 is anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG and declares support for vLLM 0.23-0.30 on CANN only, and prerelease v0.6.0rc1 is a dependabot-only bump whose lmcache_ascend/__init__.py is byte-identical to v0.5.9's) and cann/sglang are unchanged. No recipe, matrix, patch or support-record changes; this run refreshed the proposal document to match the recipes' current vllm-omni pin and the newer router and LMCache-Ascend releases.",
+  "summary": "cuda/vllm and rocm/vllm move to vLLM 0.35.0: the release images switch to Python 3.14 (CUDA 13.2.1 default build, ROCm 10.1 TheRock stack), so ray moves to 2.56.1 - the series vLLM 0.35 declares in requirements/test/cuda.in and rocm.in (ray[default]>=2.56.0,<2.57, RDT_MIN_RAY_VERSION 2.56.0) and the first line with cp314 wheels - while a new recipe patch (patches/ray/0001-restore-split-container-driver-fallback.patch) restores the arbitrary-node driver-connect fallback that ray >= 2.55 (ray-project/ray#61029) removed and gpustack split containers depend on, until the gpustack deployment co-locates the raylet with the driver. LMCache moves to 0.5.7 in lockstep across all four CUDA/ROCm recipes (vLLM 0.35's requirements/kv_connectors.txt pins lmcache == 0.5.7.post1, a PyPI metadata release of the same v0.5.7 git tag; the MP wire protocol has no version handshake), vllm-omni moves to the v0.35.0rc1 tag commit 3c25397f aligned with vLLM 0.35.0 (its config layer now warns and ignores the retired model_runner settings that crashed the 0.34 rc1 tag), vllm-router stays 0.1.17 (0.1.18.1 is still not published on PyPI), mooncake stays 0.3.14 (vLLM 0.35's rocm.txt pins the same), and the petit-kernel extra is dropped from the ROCm recipe (0.0.5 ships only cp310/cp312 wheels with no sdist, so it cannot install on Python 3.14). Both vllm and vllm_omni patches re-verified at the new pins with git apply --check. cuda/sglang, rocm/sglang (engine unchanged, LMCache lockstep only), cann/vllm and cann/sglang are otherwise unchanged.",
   "versions": {
-    "vllm": "v0.34.0",
+    "vllm": "v0.35.0",
     "sglang": "v1.0.0",
     "vllm-ascend": "v0.34.0rc1"
   },
   "subscriptions": {
     "cuda/vllm": {
-      "status": "blocked",
-      "engine_version": "0.34.0",
+      "status": "ready",
+      "engine_version": "0.35.0",
       "plugin_version": null,
-      "reason": "vLLM 0.35.0 is the only release line strictly above the published 0.34.0 base, but the bump is blocked by an unresolvable Python/ray conflict: the v0.35.0 release images (vllm/vllm-openai:v0.35.0, default CUDA 13.2.1 build) run Python 3.14 - docker/versions.json pins PYTHON_VERSION 3.14 and no Python 3.12 image variant is published - while the recipe's pinned ray 2.54.0 supports only Python 3.10-3.13 (SUPPORTED_PYTHONS in ray-2.54.0 python/setup.py; no cp314 wheels exist and its build() refuses Python 3.14) and every ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init when the driver has no co-located raylet (gpustack split containers) - the pin reason recorded in the Dockerfile, and a change the ray#61029 PR text itself calls deliberate - with Python 3.14 support only arriving in ray 2.61.0 (SUPPORTED_PYTHONS in ray-2.61.0 python/setup.py adds (3,14)), which still carries it; ray's newest release is 2.61.0 (2026-12-05), so no ray release both supports Python 3.14 and preserves the split-container behavior. vllm-omni has since published v0.35.0rc1, a prerelease aligned with vLLM 0.35.0, so omni is no longer the missing piece, but the ray/Python 3.14 conflict alone keeps the 0.35 line unbuildable. The recipe therefore keeps vLLM 0.34.0, ray 2.54.0, LMCache 0.5.6 (identical across all four CUDA/ROCm recipes), vllm-omni at the v0.34.0 tag commit 06a28821 - the pin recorded in pack/cuda/Dockerfile.vllm and measured in the republished cuda 13.0 vLLM 0.34.0 images (vllm-omni 0.34.0 on linux/amd64 and 0.34.1.dev0+g06a28821a.d20261217 on linux/arm64) - vllm-router 0.1.17 (vllm-project/router published v0.1.18.1 on 2026-12-15, which reports an installable Python package where v0.1.18's release notes stated PyPI had no distribution, but the router bump rides the vLLM engine line, which stays blocked on 0.34.0, and 0.1.17 is the pin measured in the published 0.34.0 images), and the 0.34.0-aligned patches.",
+      "reason": "vLLM 0.35.0 is the lowest release line strictly above the published 0.34.0 base and is ready: the release image (vllm/vllm-openai:v0.35.0, default CUDA 13.2.1 build) moves to Python 3.14, which ray 2.54.0 cannot install for (SUPPORTED_PYTHONS stops at 3.13), so ray moves to 2.56.1 - the exact series vLLM 0.35 declares (requirements/test/cuda.in ray[default]>=2.56.0,<2.57, requirements/test/cpu.txt ray==2.56.1, and the sharded-RDT guard RDT_MIN_RAY_VERSION 2.56.0 in vllm/distributed/weight_transfer/sharded_rdt_common.py) and the first line whose wheels cover Python 3.14. ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on, so the recipe carries patches/ray/0001-restore-split-container-driver-fallback.patch, which restores the ray <= 2.54 fallback for drivers that did not request a specific node and keeps #61029's strict filtering for drivers that did; drop the patch once the gpustack deployment co-locates the raylet with the driver. LMCache moves to 0.5.7, vllm-omni to the v0.35.0rc1 tag commit 3c25397f, vllm-router stays 0.1.17 (vllm-project/router's v0.1.18.1 is a GitHub release, still absent from PyPI), and the 001_wrong_dp_ray and vllm_omni/001_wrong_patch patches both re-verify at the new pins with git apply --check.",
       "packages": [
         {
           "name": "lmcache",
-          "version": "0.5.6",
-          "decision": "retain",
-          "reason": "Retained because the 0.35.0 engine bump is blocked; the upgrade target is pinned by vLLM 0.35.0's requirements/kv_connectors.txt as lmcache == 0.5.7.post1 (a stable release), which becomes the shared pin across cuda/vllm, cuda/sglang, rocm/vllm and rocm/sglang only when the engine line moves.",
+          "version": "0.5.7",
+          "decision": "update",
+          "reason": "vLLM 0.35.0's requirements/kv_connectors.txt pins lmcache == 0.5.7.post1. PyPI publishes only the post1 metadata release of the same v0.5.7 git tag the recipes build from (the sdiff of lmcache-0.5.7.post1 against the tag shows no code difference), so the pin records the tag. SGLang 1.0.0's imported integration surface is unchanged (lmcache_mp_metadata.py byte-identical; the unified connector adds only optional parameters), keeping the four CUDA/ROCm recipes identical for the MP wire protocol.",
           "sources": [
             "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt",
-            "https://github.com/LMCache/LMCache/releases/tag/v0.5.7.post1",
-            "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
+            "https://github.com/LMCache/LMCache/releases/tag/v0.5.7",
+            "https://pypi.org/project/lmcache/0.5.7.post1/"
+          ]
+        },
+        {
+          "name": "ray",
+          "version": "2.56.1",
+          "decision": "update",
+          "reason": "The series vLLM 0.35.0 declares: requirements/test/cuda.in pins ray[default]>=2.56.0,<2.57 (sharded-RDT weight transfer needs Ray Direct Transport >= 2.56), requirements/test/cpu.txt locks ray==2.56.1, and the sharded-RDT runtime guard requires RDT_MIN_RAY_VERSION 2.56.0. ray 2.56.1 ships cp314 wheels and is the first line covering the base image's Python 3.14. ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on; the recipe restores it via patches/ray/0001-restore-split-container-driver-fallback.patch, which applies cleanly to 2.56.1 and 2.61.0 and intentionally not to 2.54.0.",
+          "sources": [
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/test/cuda.in",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/test/cpu.txt",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/weight_transfer/sharded_rdt_common.py",
+            "https://github.com/ray-project/ray/pull/61029"
           ]
         },
         {
           "name": "vllm-omni",
-          "version": "06a28821a7f72bdb436c3df656b10f67fded0846",
+          "version": "3c25397fae0dad53c8c6fbadc8b569dfaf830af4",
           "decision": "source",
-          "reason": "Retained at the v0.34.0 tag commit, the pin recorded in pack/cuda/Dockerfile.vllm and measured in the republished cuda 13.0 vLLM 0.34.0 images (vllm-omni 0.34.0 on linux/amd64 and 0.34.1.dev0+g06a28821a.d20261217 on linux/arm64, both built from this commit). The pin rides the v0.34.0 tag rather than the older v0.34.0rc1 tag commit 709dc427 because the rc1 tag still pins model_runner v1 in its built-in deploy profiles while vLLM 0.34 removed the V1 runner, so affected profiles fail at config resolution (the reason recorded in the Dockerfile). vllm_omni/patch.py is byte-identical at 06a28821 and at 709dc427 (same file SHA), so the omni patch applies unchanged at the current pin. vllm-omni v0.35.0rc1 now exists and is aligned with vLLM 0.35.0, but the pin cannot move while the engine line is blocked by the ray/Python 3.14 conflict.",
+          "reason": "vLLM Omni v0.35.0rc1, the release aligned with vLLM 0.35.0. Its config layer now warns and ignores the retired model_runner profile settings that crashed the v0.34.0rc1 tag at config resolution, so the rc1 tag is usable this cycle.",
           "sources": [
-            "https://github.com/vllm-project/vllm-omni/tree/v0.34.0",
-            "https://github.com/vllm-project/vllm-omni/blob/06a28821a7f72bdb436c3df656b10f67fded0846/vllm_omni/patch.py",
-            "https://github.com/vllm-project/vllm-omni/releases/tag/v0.35.0rc1"
+            "https://github.com/vllm-project/vllm-omni/releases/tag/v0.35.0rc1",
+            "https://github.com/vllm-project/vllm-omni/blob/v0.35.0rc1/vllm_omni/config/stage_config.py"
           ]
         }
       ],
@@ -40,21 +51,47 @@
         {
           "path": "pack/cuda/patches/vllm/001_wrong_dp_ray.patch",
           "disposition": "retain",
-          "reason": "Recipe unchanged at vLLM 0.34.0, so the baseline patch stays; the republished cuda 13.0 vLLM 0.34.0 images (measured 2026-12-17) were built with this patch stage succeeding, and its context lines were previously verified line for line against the exact v0.34.0 sources (vllm/utils/network_utils.py).",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64", "linux/arm64"],
+          "reason": "The port-allocation patch applies unchanged to the vLLM v0.35.0 source (git apply --check at the tag).",
+          "versions": [
+            "0.35.0"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/utils/network_utils.py"
           ]
         },
         {
           "path": "pack/cuda/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
-          "reason": "Aligned to the recipe's vllm-omni pin, the v0.34.0 tag commit 06a28821: the patch's target loop (the sys.modules vllm patch walk gated by 'if \"vllm\" not in module_name: continue') is present verbatim in the fetched vllm_omni/patch.py at that commit, and the file is byte-identical at the older v0.34.0rc1 tag commit 709dc427 (same file SHA), so the patch applies at the current pin exactly as it did for the previously measured images.",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64", "linux/arm64"],
+          "reason": "The --omni argv guard applies unchanged to the vLLM Omni v0.35.0rc1 source (git apply --check at the tag); upstream still patches every vllm module without it.",
+          "versions": [
+            "0.35.0rc1"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
           "sources": [
-            "https://github.com/vllm-project/vllm-omni/blob/06a28821a7f72bdb436c3df656b10f67fded0846/vllm_omni/patch.py"
+            "https://github.com/vllm-project/vllm-omni/blob/v0.35.0rc1/vllm_omni/patch.py"
+          ]
+        },
+        {
+          "path": "pack/cuda/patches/ray/0001-restore-split-container-driver-fallback.patch",
+          "disposition": "add",
+          "reason": "ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on. The patch restores the ray <= 2.54 behavior only for drivers that did not request a specific node and caps the no-raylet wait, keeping #61029's strict filtering for drivers that did. Verified to apply to ray 2.56.1 and 2.61.0 and intentionally not to 2.54.0; the recipe fails the build when the patch no longer applies. Remove when the gpustack deployment co-locates the raylet with the driver.",
+          "versions": [
+            "2.56.1"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "sources": [
+            "https://github.com/ray-project/ray/blob/ray-2.56.1/python/ray/_private/services.py",
+            "https://github.com/ray-project/ray/pull/61029"
           ]
         }
       ],
@@ -92,39 +129,50 @@
       ]
     },
     "rocm/vllm": {
-      "status": "blocked",
-      "engine_version": "0.34.0",
+      "status": "ready",
+      "engine_version": "0.35.0",
       "plugin_version": null,
-      "reason": "vLLM 0.35.0 is the only release line strictly above the published 0.34.0 base, but the bump is blocked by an unresolvable Python/ray conflict: the v0.35.0 ROCm release image (vllm/vllm-openai-rocm:v0.35.0, ROCm 10.1 with torch 2.13.0+rocm10.1.0 on TheRock's wheel SDK stack) is also Python 3.14 - docker/Dockerfile.rocm_base pins ARG PYTHON_VERSION=3.14 and no Python 3.12 image variant is published - while the recipe's pinned ray 2.54.0 supports only Python 3.10-3.13 (SUPPORTED_PYTHONS in ray-2.54.0 python/setup.py; no cp314 wheels exist and its build() refuses Python 3.14) and every ray >= 2.55 carries the ray#61029 node-discovery behavior change that breaks distributed ray.init when the driver has no co-located raylet (gpustack split containers) - the pin reason recorded in the Dockerfile, and a change the ray#61029 PR text itself calls deliberate - with Python 3.14 support only arriving in ray 2.61.0 (SUPPORTED_PYTHONS in ray-2.61.0 python/setup.py adds (3,14)), which still carries it; ray's newest release is 2.61.0 (2026-12-05), so no ray release both supports Python 3.14 and preserves the split-container behavior. vllm-omni has since published v0.35.0rc1, a prerelease aligned with vLLM 0.35.0, but the ray/Python 3.14 conflict alone keeps the 0.35 line unbuildable. The recipe therefore keeps vLLM 0.34.0, ray 2.54.0, LMCache 0.5.6, mooncake 0.3.14, vllm-omni at the v0.34.0 tag commit 06a28821 - the pin recorded in pack/rocm/Dockerfile.vllm and measured in the republished rocm 10.0 vLLM 0.34.0 image (vllm-omni 0.34.1.dev0+g06a28821a.d20261217.rocm) - vllm-router 0.1.17 (vllm-project/router published v0.1.18.1 on 2026-12-15, which reports an installable Python package where v0.1.18's release notes stated PyPI had no distribution, but the router bump rides the vLLM engine line, which stays blocked on 0.34.0, and 0.1.17 is the pin measured in the published 0.34.0 image), and the 0.34.0-aligned patches.",
+      "reason": "vLLM 0.35.0 is the lowest release line strictly above the published 0.34.0 base and is ready: the release image (vllm/vllm-openai-rocm:v0.35.0, the ROCm 10.1 TheRock stack with torch 2.13.0+rocm10.1.0) moves to Python 3.14, which ray 2.54.0 cannot install for (SUPPORTED_PYTHONS stops at 3.13), so ray moves to 2.56.1 - the series vLLM 0.35 declares for ROCm (requirements/test/rocm.in ray[default]>=2.56.0,<2.57, matching the CUDA/CPU test series) and the first line whose wheels cover Python 3.14. ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on, so the recipe carries patches/ray/0001-restore-split-container-driver-fallback.patch; drop the patch once the gpustack deployment co-locates the raylet with the driver. LMCache moves to 0.5.7, mooncake stays 0.3.14 (vLLM 0.35's requirements/rocm.txt pins mooncake-transfer-engine-rocm == 0.3.14), vllm-omni moves to the v0.35.0rc1 tag commit 3c25397f, and the petit-kernel extra is dropped (0.0.5 ships only cp310/cp312 wheels with no sdist, so it cannot install on Python 3.14). The 001_wrong_dp_ray and vllm_omni/001_wrong_patch patches both re-verify at the new pins with git apply --check.",
       "packages": [
         {
           "name": "lmcache",
-          "version": "0.5.6",
-          "decision": "retain",
-          "reason": "Retained because the 0.35.0 engine bump is blocked; the upgrade target is pinned by vLLM 0.35.0's requirements/kv_connectors.txt as lmcache == 0.5.7.post1, which becomes the shared four-recipe pin (cuda/vllm, cuda/sglang, rocm/vllm, rocm/sglang) only when the engine line moves.",
+          "version": "0.5.7",
+          "decision": "update",
+          "reason": "vLLM 0.35.0's requirements/kv_connectors.txt pins lmcache == 0.5.7.post1. PyPI publishes only the post1 metadata release of the same v0.5.7 git tag the recipes build from (the sdiff of lmcache-0.5.7.post1 against the tag shows no code difference), so the pin records the tag. SGLang 1.0.0's imported integration surface is unchanged, keeping the four CUDA/ROCm recipes identical for the MP wire protocol.",
           "sources": [
             "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt",
-            "https://github.com/LMCache/LMCache/releases/tag/v0.5.6"
+            "https://github.com/LMCache/LMCache/releases/tag/v0.5.7",
+            "https://pypi.org/project/lmcache/0.5.7.post1/"
+          ]
+        },
+        {
+          "name": "ray",
+          "version": "2.56.1",
+          "decision": "update",
+          "reason": "The series vLLM 0.35.0 declares for ROCm: requirements/test/rocm.in pins ray[default]>=2.56.0,<2.57, matching the CUDA/CPU test series locked at ray==2.56.1. ray 2.56.1 ships cp314 wheels and is the first line covering the base image's Python 3.14. ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on; the recipe restores it via patches/ray/0001-restore-split-container-driver-fallback.patch.",
+          "sources": [
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/test/rocm.in",
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/test/cpu.txt",
+            "https://github.com/ray-project/ray/pull/61029"
           ]
         },
         {
           "name": "mooncake",
           "version": "0.3.14",
           "decision": "retain",
-          "reason": "vLLM 0.35.0's requirements/kv_connectors.txt still pins mooncake-transfer-engine == 0.3.14, so the pin is unchanged for the blocked engine line either way.",
+          "reason": "vLLM 0.35.0's requirements/rocm.txt still pins mooncake-transfer-engine-rocm == 0.3.14, and 0.3.14 ships the cp314 wheel the Python 3.14 base needs.",
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/kv_connectors.txt"
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/rocm.txt"
           ]
         },
         {
           "name": "vllm-omni",
-          "version": "06a28821a7f72bdb436c3df656b10f67fded0846",
+          "version": "3c25397fae0dad53c8c6fbadc8b569dfaf830af4",
           "decision": "source",
-          "reason": "Retained at the v0.34.0 tag commit, the pin recorded in pack/rocm/Dockerfile.vllm and measured in the republished rocm 10.0 vLLM 0.34.0 image (vllm-omni 0.34.1.dev0+g06a28821a.d20261217.rocm, built from this commit). The pin rides the v0.34.0 tag rather than the older v0.34.0rc1 tag commit 709dc427 because the rc1 tag still pins model_runner v1 in its built-in deploy profiles while vLLM 0.34 removed the V1 runner, so speech/omni deployments crash-loop at config resolution on ROCm (gpustack/gpustack#7223, the reason recorded in the Dockerfile). vllm_omni/patch.py is byte-identical at 06a28821 and at 709dc427 (same file SHA), so the omni patch applies unchanged at the current pin. vllm-omni v0.35.0rc1 now exists and is aligned with vLLM 0.35.0, but the pin cannot move while the engine line is blocked by the ray/Python 3.14 conflict.",
+          "reason": "vLLM Omni v0.35.0rc1, the release aligned with vLLM 0.35.0. Its config layer now warns and ignores the retired model_runner profile settings that crashed the v0.34.0rc1 tag at config resolution on ROCm (gpustack/gpustack#7223).",
           "sources": [
-            "https://github.com/vllm-project/vllm-omni/tree/v0.34.0",
-            "https://github.com/vllm-project/vllm-omni/blob/06a28821a7f72bdb436c3df656b10f67fded0846/vllm_omni/patch.py",
-            "https://github.com/vllm-project/vllm-omni/releases/tag/v0.35.0rc1"
+            "https://github.com/vllm-project/vllm-omni/releases/tag/v0.35.0rc1",
+            "https://github.com/vllm-project/vllm-omni/blob/v0.35.0rc1/vllm_omni/config/stage_config.py"
           ]
         }
       ],
@@ -132,21 +180,44 @@
         {
           "path": "pack/rocm/patches/vllm/001_wrong_dp_ray.patch",
           "disposition": "retain",
-          "reason": "Recipe unchanged at vLLM 0.34.0, so the baseline patch stays; the republished rocm 10.0 vLLM 0.34.0 image (measured 2026-12-17) was built with this patch stage succeeding, and its context lines were previously verified line for line against the exact v0.34.0 sources (vllm/utils/network_utils.py, identical to the cuda patch file byte for byte).",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64"],
+          "reason": "The port-allocation patch applies unchanged to the vLLM v0.35.0 source (git apply --check at the tag).",
+          "versions": [
+            "0.35.0"
+          ],
+          "platforms": [
+            "linux/amd64"
+          ],
           "sources": [
-            "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
+            "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/utils/network_utils.py"
           ]
         },
         {
           "path": "pack/rocm/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
-          "reason": "Aligned to the recipe's vllm-omni pin, the v0.34.0 tag commit 06a28821: the patch's target loop is present verbatim in the fetched vllm_omni/patch.py at that commit, and the file is byte-identical at the older v0.34.0rc1 tag commit 709dc427 (same file SHA), so the patch applies at the current pin exactly as it did for the previously measured image.",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64"],
+          "reason": "The --omni argv guard applies unchanged to the vLLM Omni v0.35.0rc1 source (git apply --check at the tag); upstream still patches every vllm module without it.",
+          "versions": [
+            "0.35.0rc1"
+          ],
+          "platforms": [
+            "linux/amd64"
+          ],
           "sources": [
-            "https://github.com/vllm-project/vllm-omni/blob/06a28821a7f72bdb436c3df656b10f67fded0846/vllm_omni/patch.py"
+            "https://github.com/vllm-project/vllm-omni/blob/v0.35.0rc1/vllm_omni/patch.py"
+          ]
+        },
+        {
+          "path": "pack/rocm/patches/ray/0001-restore-split-container-driver-fallback.patch",
+          "disposition": "add",
+          "reason": "ray >= 2.55 (ray-project/ray#61029) removed the arbitrary-node driver-connect fallback gpustack split containers depend on. The patch restores the ray <= 2.54 behavior only for drivers that did not request a specific node and caps the no-raylet wait, keeping #61029's strict filtering for drivers that did. Verified to apply to ray 2.56.1 and 2.61.0 and intentionally not to 2.54.0. Remove when the gpustack deployment co-locates the raylet with the driver.",
+          "versions": [
+            "2.56.1"
+          ],
+          "platforms": [
+            "linux/amd64"
+          ],
+          "sources": [
+            "https://github.com/ray-project/ray/blob/ray-2.56.1/python/ray/_private/services.py",
+            "https://github.com/ray-project/ray/pull/61029"
           ]
         }
       ],
@@ -237,8 +308,13 @@
           "path": "pack/cann/patches/vllm/001_wrong_dp_ray.patch",
           "disposition": "retain",
           "reason": "Component version unchanged: the patch was aligned to vLLM v0.34.0 when the published cann 9.3 images were prepared and its context lines match the fetched vllm/utils/network_utils.py at v0.34.0; the republished 950 image (2026-12-15) was built with this patch stage succeeding. Retained without re-fetching per the unchanged-subscription policy.",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64", "linux/arm64"],
+          "versions": [
+            "0.34.0"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
           "sources": [
             "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/utils/network_utils.py"
           ]
@@ -247,8 +323,13 @@
           "path": "pack/cann/patches/vllm_ascend/001_remote_host_port.patch",
           "disposition": "retain",
           "reason": "Component version unchanged: the early-return fix applies to the unchanged vllm_ascend v0.34.0rc1 sources; the published cann 9.3 images were built with this patch stage succeeding. Retained without re-fetching per the unchanged-subscription policy.",
-          "versions": ["0.34.0rc1"],
-          "platforms": ["linux/amd64", "linux/arm64"],
+          "versions": [
+            "0.34.0rc1"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
           "sources": [
             "https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake_connector.py"
           ]
@@ -257,8 +338,13 @@
           "path": "pack/cann/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
           "reason": "Aligned to the recipe's vllm-omni pin, the v0.34.0 tag commit 06a28821: the patch's target loop is present verbatim in the fetched vllm_omni/patch.py at that commit, and the file is byte-identical at the older v0.34.0rc1 tag commit 709dc427 (same file SHA), so the patch applies at the current pin exactly as it did for the previously measured images.",
-          "versions": ["0.34.0"],
-          "platforms": ["linux/amd64", "linux/arm64"],
+          "versions": [
+            "0.34.0"
+          ],
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
           "sources": [
             "https://github.com/vllm-project/vllm-omni/blob/06a28821a7f72bdb436c3df656b10f67fded0846/vllm_omni/patch.py"
           ]
