@@ -5403,6 +5403,29 @@
     [
       {
         "backend": "rocm",
+        "backend_version": "10.1",
+        "original_backend_version": "10.1.0",
+        "backend_variant": "",
+        "service": "vllm",
+        "service_version": "0.35.0",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:rocm10.1-vllm0.35.0",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.42.1",
+          "flash-attn": "2.8.4",
+          "lmcache": "0.5.7",
+          "mooncake-transfer-engine": "0.3.14",
+          "ray": "2.56.1",
+          "runai-model-streamer": "0.17.1",
+          "torch": "2.13.0+rocm10.1.0",
+          "transformers": "5.25.1",
+          "vllm": "0.35.0+rocm101",
+          "vllm-omni": "0.35.0rc2.dev0+g3c25397fa.d20261217.rocm"
+        }
+      },
+      {
+        "backend": "rocm",
         "backend_version": "10.0",
         "original_backend_version": "10.0.0",
         "backend_variant": "",
