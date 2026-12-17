@@ -515,6 +515,37 @@ EOT
         && rm -rf /tmp/*
 EOF
 
+## Check fastsafetensors
+
+RUN <<EOF
+    # fastsafetensors
+
+    # Review
+    ## The loader behind `--load-format fastsafetensors`. vLLM requires it for CUDA, so the
+    ## base has to ship it.
+    uv pip show fastsafetensors
+    ## A broken extension only shows once a model is loaded, so load one tensor here. On the
+    ## CPU, so this needs no GPU.
+    cat <<EOT >/tmp/check_fastsafetensors.py
+import json, struct, torch
+from fastsafetensors import SafeTensorsFileLoader, SingleGroup
+path = "/tmp/check.safetensors"
+header = json.dumps({"x": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]}}).encode()
+header += b" " * (-len(header) % 8)
+with open(path, "wb") as f:
+    f.write(struct.pack("<Q", len(header)) + header + struct.pack("<2f", 1.0, 2.0))
+loader = SafeTensorsFileLoader(SingleGroup(), torch.device("cpu"), nogds=True)
+loader.add_filenames({0: [path]})
+assert loader.copy_files_to_device().get_tensor("x").tolist() == [1.0, 2.0]
+print("fastsafetensors works with torch " + torch.__version__)
+EOT
+    python /tmp/check_fastsafetensors.py
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
 ## Override TorchCodec
 
 ARG VLLM_TORCHCODEC_VERSION

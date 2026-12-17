@@ -13,6 +13,9 @@ ARG SGLANG_TORCH_CUDA_VERSION=${CUDA_VERSION}
 ## MP wire protocol has no version handshake. The SGLang base ships no lmcache,
 ## so it is always built from source.
 ARG SGLANG_LMCACHE_VERSION=0.5.7
+## The loader behind `--load-format fastsafetensors`, which the SGLang base does not ship.
+## The version the vLLM 0.34.0 base carries.
+ARG SGLANG_FASTSAFETENSORS_VERSION=0.5.0
 ARG SGLANG_NVIDIA_HPCX_VERSION=2.24.1_cuda13
 ## The cu134 base image installs AWS EFA 1.51.0 itself (upstream
 ## docker/Dockerfile EFA_INSTALLER_VERSION at v1.0.1); keep the pin in step so
@@ -385,6 +388,45 @@ EOT
         && rm -rf /tmp/*
 EOF
 
+## Install fastsafetensors
+
+ARG SGLANG_FASTSAFETENSORS_VERSION
+
+ENV SGLANG_FASTSAFETENSORS_VERSION=${SGLANG_FASTSAFETENSORS_VERSION}
+
+RUN <<EOF
+    # fastsafetensors
+
+    # Install
+    ## --no-deps keeps uv away from the base's torch. The only dependency, typer, is for the
+    ## command line.
+    uv pip install --no-deps \
+        "fastsafetensors==${SGLANG_FASTSAFETENSORS_VERSION}"
+
+    # Review
+    uv pip show fastsafetensors
+    ## A broken extension only shows once a model is loaded, so load one tensor here. On the
+    ## CPU, so this needs no GPU.
+    cat <<EOT >/tmp/check_fastsafetensors.py
+import json, struct, torch
+from fastsafetensors import SafeTensorsFileLoader, SingleGroup
+path = "/tmp/check.safetensors"
+header = json.dumps({"x": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]}}).encode()
+header += b" " * (-len(header) % 8)
+with open(path, "wb") as f:
+    f.write(struct.pack("<Q", len(header)) + header + struct.pack("<2f", 1.0, 2.0))
+loader = SafeTensorsFileLoader(SingleGroup(), torch.device("cpu"), nogds=True)
+loader.add_filenames({0: [path]})
+assert loader.copy_files_to_device().get_tensor("x").tolist() == [1.0, 2.0]
+print("fastsafetensors works with torch " + torch.__version__)
+EOT
+    python /tmp/check_fastsafetensors.py
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
 ## Deduplicate CuPy
 
 RUN <<EOF
@@ -433,6 +475,7 @@ RUN <<EOF
         --package triton \
         --package torch \
         --package lmcache \
+        --package fastsafetensors \
         --package sgl-deep-ep \
         --package sgl-deep-gemm \
         --package mooncake-transfer-engine

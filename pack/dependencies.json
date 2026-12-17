@@ -1,5 +1,6 @@
 {
   "diffusers": ["diffusers"],
+  "fastsafetensors": ["fastsafetensors"],
   "flash-attn": ["flash-attn"],
   "flashinfer-python": ["flashinfer-python"],
   "gpustack-kv-event-sources": ["gpustack-kv-event-sources"],
