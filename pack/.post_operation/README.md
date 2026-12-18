@@ -76,3 +76,4 @@ refresh their existing catalog rows. If selected again, they use central collect
 - [x] 2026-12-09: Remove the stale `num_scheduled_tokens_compressed_list` unpack line from the vLLM-Omni NPU runners of vLLM 0.30.0 CANN 9.1/9.2 released images.
 - [x] 2026-12-09: Upgrade `vllm-ascend` to 0.30.0.post2 (KV Pool hybrids to 1.3.1, declared `ml_dtypes`) for vLLM 0.30.0 of CANN 9.1/9.2 released images.
 - [x] 2026-12-13: Rebuild vLLM 0.30.0 (vllm-ascend 0.30.0.post2) and 0.32.0 (vllm-ascend 0.32.0rc1) for CANN 9.2 950 (A5) on openEuler 24.03 base images.
+- [x] 2026-12-18: Install the T-Head PPU `vllm-omni` 0.33.0+v0.1.0.ppu2.2.1 from the vendor index for vLLM 0.33.0 of HGGC 13.0 released images, patch `vllm_omni` to gate its import-time vLLM monkey-patching on `--omni` (one image serves both modes), and patch the measured `ray` 2.60.0 to restore the split-container driver connect fallback (ray-project/ray#61029).
