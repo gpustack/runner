@@ -5130,6 +5130,7 @@
     "docker_image": "gpustack/runner:hggc13.0-vllm0.33.0",
     "deprecated": false,
     "dependencies": {
+      "diffusers": "0.40.0",
       "flash-attn": "2.8.2+v1.0.0.ppu2.2.1",
       "flashinfer-python": "0.6.17+v0.1.0.ppu2.2.0",
       "mooncake-transfer-engine": "0.3.12.post1+v0.1.0.ppu2.2.0",
@@ -5137,6 +5138,7 @@
       "torch": "2.13.0+v0.1.0.ppu2.2.0",
       "transformers": "5.16.1",
       "vllm": "0.33.0+v0.1.0.ppu2.2.1",
+      "vllm-omni": "0.33.0+v0.1.0.ppu2.2.1",
       "vllm-router": "0.1.17"
     }
   },
