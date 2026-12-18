@@ -391,16 +391,16 @@ RUN --mount=type=bind,target=/workspace,rw <<EOF
     # mode: upstream vllm_omni monkey-patches every loaded vllm module at
     # import time through its vllm.general_plugins entry point, which breaks
     # non-omni serving unless the patch gates it on --omni in argv.
-    SITE_PACKAGES="$(pip show vllm_omni | grep Location: | cut -d" " -f 2)"
-    pushd "${SITE_PACKAGES}" \
-        && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done
+    SITE_PACKAGES="$(pip show vllm_omni | sed -n 's/^Location:[[:space:]]*//p')"
+    (cd "${SITE_PACKAGES}" \
+        && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done)
     # Fail the build rather than ship an image whose ray still refuses
     # split-container drivers: patch exit status plus the marker grep cover
     # application and the restored fallback in one step.
-    SITE_PACKAGES="$(pip show ray | grep Location: | cut -d" " -f 2)"
-    pushd "${SITE_PACKAGES}" \
+    SITE_PACKAGES="$(pip show ray | sed -n 's/^Location:[[:space:]]*//p')"
+    (cd "${SITE_PACKAGES}" \
         && for f in /workspace/patches/ray/*.patch; do patch -p1 < "$f" || exit 1; done \
-        && grep -q "ray-project/ray#61029" ray/_private/services.py
+        && grep -q "ray-project/ray#61029" ray/_private/services.py)
 EOF
 
 ## Postprocess
