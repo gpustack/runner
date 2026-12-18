@@ -543,6 +543,15 @@ RUN <<EOF
         && rm -rf /tmp/*
 EOF
 
+## Cross-node vLLM data parallelism
+
+RUN <<EOF
+    # urllib3 1.26 drops port zero, which vLLM 0.35.0 uses to request
+    # an ephemeral TCP port for its cross-node ZMQ listeners.
+    uv pip install --python "$(command -v python)" "urllib3>=2.8.0,<3"
+    python -c "from vllm.utils.network_utils import split_zmq_path; assert split_zmq_path('tcp://127.0.0.1:0')[2] == '0'"
+EOF
+
 ## Entrypoint
 
 ENV RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1 \
