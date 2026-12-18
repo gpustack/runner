@@ -1,0 +1,20 @@
+rules:
+
+  #
+  # T-Head HGGC
+  #
+
+  # Install the T-Head PPU vLLM Omni into the released HGGC 13.0 vLLM 0.33.0
+  # image while keeping its existing image tag. The operation also patches
+  # the installed vllm_omni and ray: the omni guard keeps plain vllm serving
+  # working in the same image (--omni in argv selects omni mode), and the ray
+  # fallback restores the split-container driver connect that ray >= 2.55
+  # removed (ray-project/ray#61029) and the measured ray 2.60.0 still lacks.
+  - backend: "hggc"
+    services:
+      - "vllm"
+    platforms:
+      - "linux/amd64"
+    args:
+      - "HGGC_VERSION=13.0"
+      - "VLLM_VERSION=0.33.0"

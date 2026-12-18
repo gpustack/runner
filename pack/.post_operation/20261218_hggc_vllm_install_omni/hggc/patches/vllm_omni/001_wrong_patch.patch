@@ -1,0 +1,12 @@
+diff --git a/vllm_omni/patch.py b/vllm_omni/patch.py
+--- a/vllm_omni/patch.py
++++ b/vllm_omni/patch.py
+@@ -384,6 +384,8 @@ if not hasattr(RequestStatus, "WAITING_FOR_INPUT"):
+ for module_name, module in list(sys.modules.items()):
+     # only do patch on module of vllm, pass others
+     if "vllm" not in module_name:
+         continue
++    if "--omni" not in sys.argv:
++        continue
+     if hasattr(module, "EngineCoreOutput") and module.EngineCoreOutput == _OriginalEngineCoreOutput:
+         setattr(module, "EngineCoreOutput", OmniEngineCoreOutput)
