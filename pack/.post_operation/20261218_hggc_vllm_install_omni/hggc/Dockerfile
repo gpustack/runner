@@ -6,6 +6,10 @@ ARG VLLM_VERSION=0.33.0
 ## the released image's own CUDA_SDK_VER and Python, so the pin must stay aligned
 ## with the image's vllm+v0.1.0.ppu build and PPU SDK line.
 ARG VLLM_OMNI_VERSION=0.33.0+v0.1.0.ppu2.2.1
+## The omni wheel's metadata pins upstream cache-dit==1.5.0, but the vendor index
+## ships only the PPU build of cache-dit 1.3.0, and the omni diffusion cache
+## backends import cache_dit at module level, so this pin installs explicitly.
+ARG VLLM_CACHE_DIT_VERSION=1.3.0+v0.1.0.ppu2.2.1
 ARG HGGC_PYPI_INDEX=https://pkg.flytiger-eco.com/artifactory/api/pypi/pypi_index/simple
 
 FROM gpustack/runner:hggc${HGGC_VERSION}-vllm${VLLM_VERSION} AS vllm
@@ -18,6 +22,7 @@ ARG TARGETARCH
 ## Install Omni
 
 ARG VLLM_OMNI_VERSION
+ARG VLLM_CACHE_DIT_VERSION
 ARG HGGC_PYPI_INDEX
 
 ENV VLLM_OMNI_VERSION=${VLLM_OMNI_VERSION}
@@ -29,14 +34,36 @@ RUN <<EOF
     # opencv-python over the same site-packages/cv2/ tree.
     CV2_HEADLESS_VER="$(pip show opencv-python-headless 2>/dev/null | awk '/^Version:/{print $2}' || true)"
 
-    # Install the T-Head PPU vLLM Omni from the vendor index. Its sdist matches
-    # the prebuilt PPU wheel from the image's own environment (CUDA_SDK_VER,
-    # Python, Ubuntu release), so the vendor index also serves the wheel's
-    # dependency closure. Build without isolation against the venv's own
-    # setuptools/wheel, which the image already ships.
-    pip install --no-build-isolation \
+    # Install the T-Head PPU vLLM Omni and cache-dit from the vendor index.
+    # Their sdists match the prebuilt PPU wheels from the image's own
+    # environment (CUDA_SDK_VER, Python, Ubuntu release). Build without
+    # isolation against the venv's own setuptools/wheel, which the image
+    # already ships. The omni wheel's metadata pins upstream cache-dit==1.5.0,
+    # which the vendor index does not carry - it ships the PPU build of
+    # cache-dit 1.3.0 instead - so install both meta-sdists without
+    # dependencies and resolve the omni closure separately below.
+    pip install --no-deps --no-build-isolation \
         --index-url "${HGGC_PYPI_INDEX}" \
         "vllm_omni==${VLLM_OMNI_VERSION}"
+    pip install --no-deps --no-build-isolation \
+        --index-url "${HGGC_PYPI_INDEX}" \
+        "cache-dit==${VLLM_CACHE_DIT_VERSION}"
+
+    # Dependencies: the installed wheel's own metadata closure. cache-dit is
+    # excluded on purpose - it is installed above at the vendor's PPU pin,
+    # which the omni diffusion cache backends import at module level.
+    SITE_PACKAGES="$(pip show vllm_omni | sed -n 's/^Location:[[:space:]]*//p')"
+    awk '/^Requires-Dist:/ { sub(/^Requires-Dist: /, ""); print }' \
+        "${SITE_PACKAGES}"/vllm_omni-*.dist-info/METADATA \
+        | grep -v "extra ==" > /tmp/requirements.txt
+    # Fail loudly if the wheel stops declaring cache-dit: the explicit install
+    # above would then need reviewing instead of silently drifting.
+    grep -q "^cache-dit==" /tmp/requirements.txt
+    grep -v "^cache-dit==" /tmp/requirements.txt > /tmp/omni-requirements.txt
+    cat /tmp/omni-requirements.txt
+    pip install \
+        --index-url "${HGGC_PYPI_INDEX}" \
+        -r /tmp/omni-requirements.txt
 
     # Deduplicate OpenCV:
     # vllm_omni's cosmos-guardrail pulls GUI opencv-python (Qt5/libGL.so.1)
@@ -73,6 +100,7 @@ RUN <<EOF
 
     # Review
     pip show vllm_omni
+    pip show cache-dit
     # Fail the build if the GUI OpenCV variant still shadows the headless one.
     if pip show opencv-python >/dev/null 2>&1 || pip show opencv-contrib-python >/dev/null 2>&1; then
         echo "[ERROR]: GUI OpenCV distribution detected; expected opencv-python-headless only" >&2
