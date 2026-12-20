@@ -203,6 +203,29 @@
     },
     {
       "service": "vllm-router",
+      "service_version": "0.1.18",
+      "variant": "",
+      "upstream_image": "vllm/vllm-router:v0.1.18",
+      "docker_image": "gpustack/mirrored-vllm-router:v0.1.18",
+      "platforms": {
+        "linux/amd64": "sha256:80632c9e7e1a101dd2d1fb06678c6808a39cf366d326cff05f64383124a7021b",
+        "linux/arm64": "sha256:b5aa49c4d12b2667463c62b13549e076ce501249a43b2741877a515e8276eed8"
+      },
+      "role_image": {
+        "programs": [
+          {
+            "entrypoint": [
+              "/usr/local/bin/vllm-router"
+            ],
+            "name": "vLLM Router",
+            "version": "0.1.18"
+          }
+        ]
+      },
+      "image_index_digest": "sha256:f3ccf1f2320f86cb23cc989598df0fff3eb17b2c021b929ff28526cb4d184de9"
+    },
+    {
+      "service": "vllm-router",
       "service_version": "0.1.17",
       "variant": "",
       "upstream_image": "vllm/vllm-router:v0.1.17",
