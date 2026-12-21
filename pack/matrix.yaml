@@ -21,7 +21,10 @@ rules:
 
   ## Ascend CANN 9.3.0, vLLM 0.34.0 via vllm-ascend v0.34.0rc1 (aligned
   ## with upstream vLLM v0.34.0).
-  ## LMCache disabled: LMCache-Ascend v0.5.9 supports vLLM 0.23-0.30 only.
+  ## LMCache enabled on 910B/A3: the same-number pair LMCache 0.5.9 +
+  ## LMCache-Ascend 0.5.9 (measured with vLLM-Ascend v0.34.0rc1; the
+  ## plugin's LMCACHE_UPSTREAM_TAG anchor is stale); the upstream pair
+  ## validates 910B/A3 only, so 950 and 310p stay disabled.
   ##
   ## Ascend CANN 9.3.0, using CANN Kernel for 950 (A5) on openEuler 24.03.
   ## (CANN_ARCHS follows the CANN variant name "950", while the vLLM Ascend
@@ -51,8 +54,8 @@ rules:
       - "PYTHON_VERSION=3.12"
       - "VLLM_VERSION=0.34.0"
       - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a3"
-      - "VLLM_LMCACHE_VERSION="
-      - "VLLM_LMCACHE_ASCEND_VERSION="
+      - "VLLM_LMCACHE_VERSION=0.5.9"
+      - "VLLM_LMCACHE_ASCEND_VERSION=0.5.9"
   ## Ascend CANN 9.3.0, using CANN Kernel for 910B.
   ##
   - backend: "cann"
@@ -64,8 +67,8 @@ rules:
       - "PYTHON_VERSION=3.12"
       - "VLLM_VERSION=0.34.0"
       - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1"
-      - "VLLM_LMCACHE_VERSION="
-      - "VLLM_LMCACHE_ASCEND_VERSION="
+      - "VLLM_LMCACHE_VERSION=0.5.9"
+      - "VLLM_LMCACHE_ASCEND_VERSION=0.5.9"
   ## Ascend CANN 9.3.0, using CANN Kernel for 310P.
   ##
   - backend: "cann"

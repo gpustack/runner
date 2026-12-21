@@ -5,12 +5,15 @@ ARG CANN_ARCHS=910b
 ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1
 ARG VLLM_VERSION=0.34.0
 ARG VLLM_TORCH_VERSION=2.10.0
-## LMCache disabled for the vLLM 0.34 line: LMCache-Ascend v0.5.9 (the
-## newest plugin, anchored to LMCache v0.5.6 via LMCACHE_UPSTREAM_TAG)
-## declares support for vLLM 0.23-0.30 on CANN only. Keep this pair empty
-## until a plugin release supports the new KV connector - never mix lines.
-ARG VLLM_LMCACHE_VERSION=
-ARG VLLM_LMCACHE_ASCEND_VERSION=
+## LMCache enabled for the vLLM 0.34 line: the same-number pair LMCache
+## 0.5.9 + LMCache-Ascend 0.5.9 is measured with vLLM-Ascend v0.34.0rc1
+## (gpustack/gpustack#7344), and vLLM v0.34.0's requirements/kv_connectors.txt
+## accepts lmcache >= 0.5.6. Ignore LMCACHE_UPSTREAM_TAG here: the plugin's
+## anchor constant is stale (its code imports lmcache.v1.common.logging,
+## which only exists since lmcache v0.5.9). The upstream pair validates on
+## 910B/A3 only; the install stage below skips 950 and 310p until that changes.
+ARG VLLM_LMCACHE_VERSION=0.5.9
+ARG VLLM_LMCACHE_ASCEND_VERSION=0.5.9
 ARG VLLM_MOONCAKE_VERSION=0.3.14.post1
 ARG VLLM_ROUTER_VERSION=0.1.17
 ## CANN 9.3.0 HIXL channel ids must survive a PD peer process restart, so
@@ -325,12 +328,14 @@ EOF
 
 ARG VLLM_LMCACHE_VERSION
 ARG VLLM_LMCACHE_ASCEND_VERSION
+## Usage telemetry defaults to on in lmcache; upstream Ascend images ship it off.
+ENV LMCACHE_TRACK_USAGE=false
 
 RUN <<EOF
     # LMCache
 
-    if [[ "${CANN_ARCHS}" == "310p" ]]; then
-        echo "Skipping LMCache installation for ${CANN_ARCHS}..."
+    if [[ "${CANN_ARCHS}" == "310p" || "${CANN_ARCHS}" == "950" ]]; then
+        echo "Skipping LMCache installation for ${CANN_ARCHS}: the LMCache-Ascend pair validates on 910B/A3 only..."
         exit 0
     fi
     if [[ -z "${VLLM_LMCACHE_VERSION}" || -z "${VLLM_LMCACHE_ASCEND_VERSION}" ]]; then
