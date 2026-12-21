@@ -28,7 +28,7 @@ SUBSCRIPTIONS = (
     "cann/vllm",
     "cann/sglang",
 )
-UPSTREAM_IDS = {"vllm", "sglang", "vllm-ascend"}
+UPSTREAM_IDS = {"vllm", "sglang", "vllm-ascend", "lmcache-ascend"}
 BACKENDS = {"cann", "corex", "cuda", "dtk", "hggc", "maca", "musa", "rocm"}
 SERVICES = {"vllm", "sglang", "mindie", "voxbox"}
 FLAVOR_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]*\Z", re.ASCII)

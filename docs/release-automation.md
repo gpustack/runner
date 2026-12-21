@@ -38,14 +38,14 @@ Once that memory pull request merges into `main`, subsequent `auto-sync` runs se
 | --- | --- |
 | `cuda/vllm`, `rocm/vllm` | `vllm-project/vllm` |
 | `cuda/sglang`, `rocm/sglang`, `cann/sglang` | `sgl-project/sglang` |
-| `cann/vllm` | `vllm-project/vllm-ascend`, paired with its documented stable vLLM engine |
+| `cann/vllm` | `vllm-project/vllm-ascend`, paired with its documented stable vLLM engine; `LMCache/LMCache-Ascend` releases anchor the LMCache/LMCache-Ascend pair |
 
 Chase one `(major, minor)` release line at a time under PEP 440 ordering.
 The base is the highest recorded version in `gpustack_runner/runner.py.json`, [support records](support-records.md), or [supported runners](supported-runners.md).
 Merged `prepared` records count. CANN/vLLM chases the plugin version.
 Select the lowest line above the base and its highest eligible release, including post releases.
 Do not skip a blocked line. Record the missing evidence instead.
-Engines are stable-only; `vllm-ascend` prereleases may pair with their documented stable engine.
+Engines are stable-only; `vllm-ascend` prereleases may pair with their documented stable engine. `lmcache-ascend` prereleases may anchor the CANN LMCache pair only when whitelisted in `pack/prereleases.yaml` and no stable release supports the line.
 An unflagged release with an rc tag can use a unique stable tag on the same commit and release line.
 
 Normalize CANN hardware aliases: `950`, `a5`, and `950/a5` to `950`; `a3`, `910c`, and `a3/910c` to `a3`; and `910b` and `310p` to themselves.
@@ -62,7 +62,7 @@ Additional packages use stable releases unless their canonical key is allowed by
 Do not replace a required whitelisted prerelease line with an incompatible older stable release.
 Pair companion packages using the upstream README or documentation matrix first.
 If that lacks a usable pairing, inspect in-repo constants, requirements, and setup or pyproject pins.
-For LMCache-Ascend, match `LMCACHE_UPSTREAM_TAG` in `lmcache_ascend/__init__.py`.
+For LMCache-Ascend, treat `LMCACHE_UPSTREAM_TAG` in `lmcache_ascend/__init__.py` as a hint and verify the release's actual `lmcache` imports against the candidate LMCache release — the constant has gone stale before.
 Keep LMCache versions identical across `cuda/vllm`, `cuda/sglang`, `rocm/vllm`, and `rocm/sglang` because the MP protocol has no version handshake.
 If no compatible pair exists, retain the old pair or disable the integration as appropriate.
 
@@ -95,7 +95,7 @@ Never create or modify any other files under `.auto-sync/`.
 The artifact contains:
 
 - `schema_version`: integer `1`, and `summary`: a non-empty string.
-- Optional `versions`: upstream IDs `vllm`, `sglang`, and `vllm-ascend` mapped to selected tags for baseline discovery and PR deduplication.
+- Optional `versions`: upstream IDs `vllm`, `sglang`, `vllm-ascend`, and `lmcache-ascend` mapped to selected tags for baseline discovery and PR deduplication.
 - Optional `pack_run_url`: the exact failed Pack run URL when diagnosing that run. If `PACK_RUN_URL` is set, record it here or in a subscription's `sources` or `reason`.
 - `subscriptions`: all six subscription IDs, as a keyed object or a list with `subscription` fields.
 
