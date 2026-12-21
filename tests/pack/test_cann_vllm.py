@@ -219,12 +219,15 @@ raise SystemExit(0)
 def _make_fake_uname(bin_dir: Path) -> Path:
     uname_bin = bin_dir / "uname"
     uname_bin.write_text(
-        "#!/usr/bin/env bash\n"
-        'if [[ "${1:-}" == "-i" ]]; then\n'
-        '    echo "x86_64"\n'
-        "    exit 0\n"
-        "fi\n"
-        'exec /usr/bin/uname "$@"\n',
+        f"""#!{sys.executable}
+import platform
+import sys
+
+if "-i" in sys.argv[1:]:
+    print("x86_64")
+else:
+    print(platform.machine())
+""",
         encoding="utf-8",
     )
     uname_bin.chmod(0o755)
