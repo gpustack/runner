@@ -47,6 +47,11 @@ spec:
       source: vllm-project/vllm-ascend
       watchedPaths: []
       allowPrerelease: true
+    - id: lmcache-ascend
+      kind: github-release
+      source: LMCache/LMCache-Ascend
+      watchedPaths: []
+      allowPrerelease: true
   proposal:
     path: .auto-sync/proposal.json
     requiredFields:

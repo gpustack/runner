@@ -137,6 +137,187 @@ def _rewrite_sandbox_paths(script: str, sandbox: Path) -> str:
     return pattern.sub(lambda match: replacements[match.group(0)], script)
 
 
+def _make_fake_pip(bin_dir: Path) -> Path:
+    pip_bin = bin_dir / "pip"
+    pip_bin.write_text(
+        f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+log_file = Path(os.environ["FAKE_PIP_LOG"])
+env_file = Path(os.environ["FAKE_PIP_ENV"])
+args = sys.argv[1:]
+with log_file.open("a", encoding="utf-8") as fp:
+    fp.write(json.dumps(args) + "\\n")
+env_file.write_text(json.dumps(dict(os.environ), sort_keys=True), encoding="utf-8")
+raise SystemExit(0)
+""",
+        encoding="utf-8",
+    )
+    pip_bin.chmod(0o755)
+    return pip_bin
+
+
+def _make_fake_git(bin_dir: Path) -> Path:
+    git_bin = bin_dir / "git"
+    git_bin.write_text(
+        f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+log_file = Path(os.environ["FAKE_GIT_LOG"])
+args = sys.argv[1:]
+with log_file.open("a", encoding="utf-8") as fp:
+    fp.write(json.dumps(args) + "\\n")
+if "clone" not in args or "-C" not in args:
+    raise SystemExit(f"unexpected git args: {{args}}")
+base = Path(args[args.index("-C") + 1])
+target = base / args[-1]
+target.mkdir(parents=True, exist_ok=True)
+(target / "pyproject.toml").write_text(
+    '[project]\\nname = "lmcache-ascend"\\n', encoding="utf-8"
+)
+raise SystemExit(0)
+""",
+        encoding="utf-8",
+    )
+    git_bin.chmod(0o755)
+    return git_bin
+
+
+def _make_fake_lmcache_uv(bin_dir: Path) -> Path:
+    uv_bin = bin_dir / "uv"
+    uv_bin.write_text(
+        f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+log_file = Path(os.environ["FAKE_UV_LOG"])
+args = sys.argv[1:]
+with log_file.open("a", encoding="utf-8") as fp:
+    fp.write(json.dumps(args) + "\\n")
+if args[:2] != ["pip", "install"] or "--no-build-isolation" not in args:
+    raise SystemExit(f"unexpected uv args: {{args}}")
+target = Path(args[-1])
+if not target.is_dir():
+    print(f"lmcache-ascend path does not exist: {{target}}", file=sys.stderr)
+    raise SystemExit(1)
+raise SystemExit(0)
+""",
+        encoding="utf-8",
+    )
+    uv_bin.chmod(0o755)
+    return uv_bin
+
+
+def _make_fake_uname(bin_dir: Path) -> Path:
+    uname_bin = bin_dir / "uname"
+    uname_bin.write_text(
+        f"""#!{sys.executable}
+import platform
+import sys
+
+if "-i" in sys.argv[1:]:
+    print("x86_64")
+else:
+    print(platform.machine())
+""",
+        encoding="utf-8",
+    )
+    uname_bin.chmod(0o755)
+    return uname_bin
+
+
+def _rewrite_lmcache_sandbox_paths(script: str, sandbox: Path) -> str:
+    fake_ascend = sandbox / "Ascend"
+    fake_tmp = sandbox / "tmp"
+    fake_vartmp = sandbox / "vartmp"
+    (fake_ascend / "ascend-toolkit").mkdir(parents=True, exist_ok=True)
+    (fake_ascend / "nnal" / "atb").mkdir(parents=True, exist_ok=True)
+    fake_tmp.mkdir(parents=True, exist_ok=True)
+    fake_vartmp.mkdir(parents=True, exist_ok=True)
+    for set_env in (
+        fake_ascend / "ascend-toolkit" / "set_env.sh",
+        fake_ascend / "nnal" / "atb" / "set_env.sh",
+    ):
+        set_env.write_text(
+            "# no-op CANN set_env.sh for offline LMCache tests\n",
+            encoding="utf-8",
+        )
+    replacements = {
+        "/usr/local/Ascend": fake_ascend.as_posix(),
+        "/var/tmp": fake_vartmp.as_posix(),  # noqa: S108
+        "/tmp": fake_tmp.as_posix(),  # noqa: S108
+    }
+    pattern = re.compile(
+        "|".join(re.escape(key) for key in sorted(replacements, key=len, reverse=True)),
+    )
+    return pattern.sub(lambda match: replacements[match.group(0)], script)
+
+
+def _read_jsonl(path: Path) -> list:
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _run_lmcache_stage(
+    dockerfile_path: Path,
+    case_dir: Path,
+    cann_archs: str,
+    lmcache_version: str,
+    ascend_version: str,
+):
+    bin_dir = case_dir / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    _make_fake_pip(bin_dir)
+    _make_fake_git(bin_dir)
+    _make_fake_lmcache_uv(bin_dir)
+    _make_fake_uname(bin_dir)
+    pip_log = case_dir / "pip_log.jsonl"
+    pip_env_file = case_dir / "pip_env.json"
+    git_log = case_dir / "git_log.jsonl"
+    uv_log = case_dir / "uv_log.jsonl"
+    script = _rewrite_lmcache_sandbox_paths(
+        _extract_run_heredoc(dockerfile_path, "## Install LMCache"),
+        case_dir,
+    )
+    res = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "CANN_HOME": (case_dir / "Ascend").as_posix(),
+            "CANN_ARCHS": cann_archs,
+            "VLLM_LMCACHE_VERSION": lmcache_version,
+            "VLLM_LMCACHE_ASCEND_VERSION": ascend_version,
+            "CMAKE_MAX_JOBS": "8",
+            "FAKE_PIP_LOG": str(pip_log),
+            "FAKE_PIP_ENV": str(pip_env_file),
+            "FAKE_GIT_LOG": str(git_log),
+            "FAKE_UV_LOG": str(uv_log),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    logs = {
+        "pip_log": pip_log,
+        "pip_env": pip_env_file,
+        "git_log": git_log,
+        "uv_log": uv_log,
+    }
+    return res, logs
+
+
 def test_install_omni_fails_closed_when_commit_set_but_wheel_missing(tmp_path):
     # Only the openEuler recipe guards a set commit with a missing wheel explicitly;
     # the Debian recipe fails through the package manager instead.
@@ -502,3 +683,73 @@ def test_openeuler_prepare_python_shadows_system_python_behind_py3_dir(tmp_path)
     created = py312_bin / "python"
     assert created.is_symlink()
     assert created.readlink() == Path("python3")
+
+
+def test_install_lmcache_skips_unsupported_archs(tmp_path):
+    for dockerfile_path in RECIPES:
+        for arch in ("310p", "950"):
+            case_dir = tmp_path / dockerfile_path.name / arch
+            res, logs = _run_lmcache_stage(
+                dockerfile_path,
+                case_dir,
+                arch,
+                "0.5.9",
+                "0.5.9",
+            )
+            assert res.returncode == 0, res.stdout + res.stderr
+            assert f"Skipping LMCache installation for {arch}" in res.stdout
+            assert not logs["pip_log"].exists()
+            assert not logs["git_log"].exists()
+            assert not logs["uv_log"].exists()
+
+
+def test_install_lmcache_disabled_when_pins_unset(tmp_path):
+    for dockerfile_path in RECIPES:
+        case_dir = tmp_path / dockerfile_path.name / "disabled"
+        res, logs = _run_lmcache_stage(dockerfile_path, case_dir, "a3", "", "")
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert "LMCache disabled" in res.stdout
+        assert not logs["pip_log"].exists()
+        assert not logs["git_log"].exists()
+        assert not logs["uv_log"].exists()
+
+
+def test_install_lmcache_installs_pair_on_supported_archs(tmp_path):
+    expected_soc = {"a3": "Ascend910_9382", "910b": "Ascend910B3"}
+    for dockerfile_path in RECIPES:
+        for arch, soc_version in expected_soc.items():
+            case_dir = tmp_path / dockerfile_path.name / arch
+            res, logs = _run_lmcache_stage(
+                dockerfile_path,
+                case_dir,
+                arch,
+                "0.5.9",
+                "0.5.9",
+            )
+            assert res.returncode == 0, res.stdout + res.stderr
+            assert _read_jsonl(logs["pip_log"]) == [["install", "lmcache==0.5.9"]]
+            pip_env = json.loads(logs["pip_env"].read_text(encoding="utf-8"))
+            assert pip_env["NO_CUDA_EXT"] == "1"
+            assert pip_env["SOC_VERSION"] == soc_version
+            git_calls = _read_jsonl(logs["git_log"])
+            assert len(git_calls) == 1
+            git_args = git_calls[0]
+            assert git_args[:3] == [
+                "-C",
+                (case_dir / "tmp").as_posix(),
+                "clone",
+            ]
+            assert git_args[git_args.index("--branch") + 1] == "v0.5.9"
+            assert "--single-branch" in git_args
+            assert "--recursive" in git_args
+            assert "--shallow-submodules" in git_args
+            assert "https://github.com/LMCache/LMCache-Ascend.git" in git_args
+            assert git_args[-1] == "lmcache-ascend-0.5.9"
+            uv_calls = _read_jsonl(logs["uv_log"])
+            assert len(uv_calls) == 1
+            assert uv_calls[0][:2] == ["pip", "install"]
+            assert "--no-build-isolation" in uv_calls[0]
+            assert (
+                uv_calls[0][-1]
+                == (case_dir / "tmp" / "lmcache-ascend-0.5.9").as_posix()
+            )

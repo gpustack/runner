@@ -139,7 +139,9 @@ def test_instructions_size_budget_and_auto_sync_workflow_pass_lint(
     tmp_path: Path,
 ) -> None:
     instructions_bytes = (REPO_ROOT / ".auto-sync" / "instructions.md").read_bytes()
-    assert len(instructions_bytes) <= 24576
+    # 26 KiB: the lmcache-ascend input source and its pairing rule need the
+    # room over the former 24 KiB ceiling.
+    assert len(instructions_bytes) <= 26624
     assert (
         lint_workflows.main(
             [str(REPO_ROOT / ".github" / "workflows" / "auto-sync.yml")],
@@ -418,6 +420,48 @@ def test_proposal_unknown_top_level_keys_and_spoofed_unchanged_versions_rejected
         encoding="utf-8",
     )
     with pytest.raises(vc_mod.ValidationError, match="does not match"):
+        vc_mod.validate_candidate(cand)
+
+
+def test_proposal_versions_accepts_lmcache_ascend_and_rejects_unknown_upstream(
+    baseline_template: Path,
+    tmp_path: Path,
+) -> None:
+    cand = _clone_candidate(baseline_template, tmp_path)
+    proposal_file = cand / ".auto-sync" / "proposal.json"
+    original = json.loads(proposal_file.read_text(encoding="utf-8"))
+
+    # Positive: lmcache-ascend is a known upstream with no stability rule,
+    # so a plain version string is accepted alongside the engine upstreams.
+    with_lmcache_ascend = {
+        **original,
+        "versions": {
+            **(original.get("versions") or {}),
+            "lmcache-ascend": "0.5.9",
+        },
+    }
+    proposal_file.write_text(
+        json.dumps(with_lmcache_ascend, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    vc_mod.validate_candidate(cand)
+
+    # Negative: an unregistered upstream key is rejected.
+    with_unknown = {
+        **with_lmcache_ascend,
+        "versions": {
+            **with_lmcache_ascend["versions"],
+            "unknown-upstream": "0.5.9",
+        },
+    }
+    proposal_file.write_text(
+        json.dumps(with_unknown, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        vc_mod.ValidationError,
+        match=r"versions has unknown upstream key: 'unknown-upstream'",
+    ):
         vc_mod.validate_candidate(cand)
 
 
