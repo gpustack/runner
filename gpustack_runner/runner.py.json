@@ -52,6 +52,46 @@
   {
     "backend": "cann",
     "backend_version": "9.2",
+    "original_backend_version": "9.2.0",
+    "backend_variant": "a3",
+    "service": "sglang",
+    "service_version": "1.0.1",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann9.2-a3-sglang1.0.1",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "mooncake-transfer-engine": "0.3.14",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.1",
+      "torch": "2.13.0+cpu",
+      "torch-npu": "2.13.0",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.2",
+    "original_backend_version": "9.2.0",
+    "backend_variant": "a3",
+    "service": "sglang",
+    "service_version": "1.0.1",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.2-a3-sglang1.0.1",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "mooncake-transfer-engine": "0.3.14",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.1",
+      "torch": "2.13.0+cpu",
+      "torch-npu": "2.13.0",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.2",
     "original_backend_version": "9.2.1",
     "backend_variant": "a3",
     "service": "vllm",
@@ -975,6 +1015,46 @@
       "vllm-ascend": "0.34.0rc1",
       "vllm-omni": "0.34.1.dev0+g06a28821a.d20261215.cpu",
       "vllm-router": "0.1.17"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.2",
+    "original_backend_version": "9.2.0",
+    "backend_variant": "950",
+    "service": "sglang",
+    "service_version": "1.0.1",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:cann9.2-950-sglang1.0.1",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "mooncake-transfer-engine": "0.3.14",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.1",
+      "torch": "2.13.0+cpu",
+      "torch-npu": "2.13.0",
+      "transformers": "5.19.0"
+    }
+  },
+  {
+    "backend": "cann",
+    "backend_version": "9.2",
+    "original_backend_version": "9.2.0",
+    "backend_variant": "950",
+    "service": "sglang",
+    "service_version": "1.0.1",
+    "platform": "linux/arm64",
+    "docker_image": "gpustack/runner:cann9.2-950-sglang1.0.1",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "mooncake-transfer-engine": "0.3.14",
+      "sgl-kernel-npu": "2026.11.0.post4",
+      "sglang": "1.0.1",
+      "torch": "2.13.0+cpu",
+      "torch-npu": "2.13.0",
+      "transformers": "5.19.0"
     }
   },
   {
