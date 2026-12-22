@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from packaging.version import Version
 
 # Subprocess calls invoke fixed git and bash binaries on temporary candidate directories.
 # ruff: noqa: S603
@@ -104,8 +103,8 @@ def _build_candidate_workspace(tmp_path: Path, *, with_git: bool = True) -> Path
 
 
 @pytest.fixture(scope="module")
-def baseline_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    base = tmp_path_factory.mktemp("candidate_template")
+def live_baseline_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.mktemp("live_candidate_template")
     return _build_candidate_workspace(base, with_git=True)
 
 
@@ -934,10 +933,10 @@ def test_instructions_size_budget_and_auto_sync_workflow_pass_lint(
 
 
 def test_baseline_and_shell_entrypoint_ignore_poisoned_candidate_script(
-    baseline_template: Path,
+    live_baseline_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(live_baseline_template, tmp_path)
     assert not (cand / ".claude").exists()
     vc_mod.validate_candidate(cand)
 
@@ -1025,10 +1024,10 @@ def test_classify_scope_path_defaults_fail_closed_and_protects_tool_paths() -> N
 
 
 def test_git_scope_allows_proposal_edit_and_rejects_protected_edits(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
 
     proposal_file = cand / ".auto-sync" / "proposal.json"
     orig_proposal = proposal_file.read_text(encoding="utf-8")
@@ -1073,10 +1072,10 @@ def test_git_scope_allows_proposal_edit_and_rejects_protected_edits(
 
 
 def test_control_root_rejects_unexpected_entries_symlinks_and_hardlinks(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
 
     extra_file = cand / ".auto-sync" / "extra.json"
@@ -1111,14 +1110,14 @@ def test_control_root_rejects_unexpected_entries_symlinks_and_hardlinks(
 
 
 def test_proposal_unknown_top_level_keys_and_spoofed_unchanged_versions_rejected(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     proposal_file = cand / ".auto-sync" / "proposal.json"
     original = json.loads(proposal_file.read_text(encoding="utf-8"))
 
-    with_upstreams = {**original, "upstreams": {"vllm": "v0.34.0"}}
+    with_upstreams = {**original, "upstreams": {"vllm": f"v{SYNTH_VLLM_VERSION}"}}
     proposal_file.write_text(
         json.dumps(with_upstreams, indent=2) + "\n",
         encoding="utf-8",
@@ -1126,30 +1125,9 @@ def test_proposal_unknown_top_level_keys_and_spoofed_unchanged_versions_rejected
     with pytest.raises(vc_mod.ValidationError, match="unknown top-level keys"):
         vc_mod.validate_candidate(cand)
 
-    raw_subs = original.get("subscriptions")
-    sub_items = (
-        list(raw_subs.items())
-        if isinstance(raw_subs, dict)
-        else [(item["subscription"], item) for item in raw_subs]
-    )
-    spoof_upstream = "vllm"
-    for sub_id, entry in sub_items:
-        if entry.get("status") not in {"ready", "unchanged"}:
-            continue
-        target_ver = (
-            entry.get("plugin_version")
-            if sub_id == "cann/vllm"
-            else entry.get("engine_version")
-        )
-        if target_ver is not None:
-            spoof_upstream = (
-                "vllm-ascend" if sub_id == "cann/vllm" else sub_id.split("/", 1)[1]
-            )
-            break
-
     spoofed_versions = {
         **original,
-        "versions": {**(original.get("versions") or {}), spoof_upstream: "v9999.0.0"},
+        "versions": {**(original.get("versions") or {}), "vllm": "v9999.0.0"},
     }
     proposal_file.write_text(
         json.dumps(spoofed_versions, indent=2) + "\n",
@@ -1160,10 +1138,10 @@ def test_proposal_unknown_top_level_keys_and_spoofed_unchanged_versions_rejected
 
 
 def test_proposal_versions_accepts_lmcache_ascend_and_rejects_unknown_upstream(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     proposal_file = cand / ".auto-sync" / "proposal.json"
     original = json.loads(proposal_file.read_text(encoding="utf-8"))
 
@@ -1255,12 +1233,12 @@ def test_proposal_versions_accepts_lmcache_ascend_and_rejects_unknown_upstream(
     ],
 )
 def test_invalid_taskpack_scope_configs_are_rejected(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     mutator: object,
     expected_match: str,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     taskpack_path = cand / ".auto-sync" / "taskpack.yaml"
     manifest = yaml.safe_load(taskpack_path.read_text(encoding="utf-8"))
@@ -1276,10 +1254,10 @@ def test_invalid_taskpack_scope_configs_are_rejected(
 
 
 def test_bare_outside_writable_dir_and_missing_writable_protected_file_are_rejected(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     taskpack_path = cand / ".auto-sync" / "taskpack.yaml"
     manifest = yaml.safe_load(taskpack_path.read_text(encoding="utf-8"))
@@ -1313,10 +1291,10 @@ def test_bare_outside_writable_dir_and_missing_writable_protected_file_are_rejec
 
 
 def test_memory_store_validation_accepts_valid_and_rejects_corrupt_or_forbidden_files(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     entry_id = "entry.run-1.check.runner-static-checks"
     digest_hex = "a" * 64
@@ -1364,15 +1342,15 @@ def test_memory_store_validation_accepts_valid_and_rejects_corrupt_or_forbidden_
 
 
 def test_loopwright_base_dir_enforces_scope_and_published_rows_without_git(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base_snap = tmp_path / "base"
-    shutil.copytree(baseline_template, base_snap, symlinks=True)
+    shutil.copytree(synthetic_template, base_snap, symlinks=True)
     shutil.rmtree(base_snap / ".git")
 
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
     vc_mod.validate_candidate(cand)
@@ -1385,10 +1363,12 @@ def test_loopwright_base_dir_enforces_scope_and_published_rows_without_git(
         vc_mod.validate_candidate(cand)
     voxbox.write_text(orig_voxbox, encoding="utf-8")
 
+    # Drop a non-latest historical published row so the baseline-diff guard
+    # answers before the latest-measured guard.
     support_records = cand / "docs" / "support-records.md"
     lines = support_records.read_text(encoding="utf-8").splitlines()
-    first_pub = next(r for r in lines if "| published |" in r)
-    dropped = [line for line in lines if line != first_pub]
+    target_pub = next(r for r in lines if "| cann | 9.3 | vllm | 910b | 0.8.0 |" in r)
+    dropped = [line for line in lines if line != target_pub]
     support_records.write_text("\n".join(dropped) + "\n", encoding="utf-8")
     with pytest.raises(
         vc_mod.ValidationError,
@@ -1398,12 +1378,10 @@ def test_loopwright_base_dir_enforces_scope_and_published_rows_without_git(
 
 
 def test_ready_subscription_allows_published_record_and_rejects_missing_prepared(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
     def _pin_ready(cand: Path) -> None:
-        # The live proposal tracks the synced catalog; pin the ready state under
-        # test so the fixture does not depend on the published history.
         proposal_path = cand / ".auto-sync" / "proposal.json"
         proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
         proposal["subscriptions"]["cuda/vllm"]["status"] = "ready"
@@ -1424,6 +1402,7 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
                 and f"| {engine} |" in line
             )
         ]
+        assert len(filtered) < len(lines)
         support_records.write_text("\n".join(filtered) + "\n", encoding="utf-8")
 
     def _catalog_rows(cand: Path) -> list[dict[str, object]]:
@@ -1434,37 +1413,18 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
         catalog_path = cand / "gpustack_runner" / "runner.py.json"
         catalog_path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
 
-    # Baseline on main carries the ready subscription with its prepared row.
-    cand = _clone_candidate(baseline_template, tmp_path / "baseline")
+    # Positive: a ready subscription whose engine is measured and published validates.
+    cand = _clone_candidate(synthetic_template, tmp_path / "baseline")
     shutil.rmtree(cand / ".git")
     _pin_ready(cand)
     vc_mod.validate_candidate(cand)
 
-    ready_engine = str(
-        json.loads(
-            (cand / ".auto-sync" / "proposal.json").read_text(encoding="utf-8"),
-        )["subscriptions"]["cuda/vllm"]["engine_version"],
-    )
-
     # With a measured published catalog row for the ready engine but no
     # support row, the gate accepts either 'prepared' or 'published'.
-    cand = _clone_candidate(baseline_template, tmp_path / "published_catalog")
+    cand = _clone_candidate(synthetic_template, tmp_path / "published_catalog")
     shutil.rmtree(cand / ".git")
     _pin_ready(cand)
-    catalog = _catalog_rows(cand)
-    measured = next(
-        (
-            dict(item, service_version=ready_engine)
-            for item in catalog
-            if item.get("backend") == "cuda"
-            and item.get("service") == "vllm"
-            and item.get("service_version") == "0.34.0"
-        ),
-        None,
-    )
-    assert measured is not None, "fixture needs a cuda/vllm catalog row to clone"
-    _write_catalog(cand, [*catalog, measured])
-    _drop_support_row(cand, ready_engine)
+    _drop_support_row(cand, SYNTH_VLLM_VERSION)
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"requires at least one 'prepared' or 'published' row",
@@ -1473,11 +1433,9 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
 
     # Without the measured row the engine is unmeasured, so only a 'prepared'
     # support row satisfies the ready gate.
-    cand = _clone_candidate(baseline_template, tmp_path / "no_catalog")
+    cand = _clone_candidate(synthetic_template, tmp_path / "no_catalog")
     shutil.rmtree(cand / ".git")
     _pin_ready(cand)
-    # The pack run may have already measured and promoted this engine; strip
-    # its catalog rows so the unmeasured state is the fixture's own.
     _write_catalog(
         cand,
         [
@@ -1486,31 +1444,22 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
             if not (
                 item.get("backend") == "cuda"
                 and item.get("service") == "vllm"
-                and item.get("service_version") == ready_engine
+                and item.get("service_version") == SYNTH_VLLM_VERSION
             )
         ],
     )
-    _drop_support_row(cand, ready_engine)
+    _drop_support_row(cand, SYNTH_VLLM_VERSION)
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"requires at least one 'prepared' row",
     ):
         vc_mod.validate_candidate(cand)
 
-    # The latest measured published row cannot be dropped, whichever engine
-    # currently holds that title. A subscription without a ready engine is the
-    # deterministic trigger: a pack run may promote the ready engine's row,
-    # which makes the ready gate answer first for that subscription instead.
-    measured_engines = [
-        item.get("service_version")
-        for item in _catalog_rows(baseline_template)
-        if item.get("backend") == "cuda" and item.get("service") == "sglang"
-    ]
-    assert measured_engines, "fixture needs measured cuda/sglang catalog rows"
-    latest_engine = str(max(measured_engines, key=lambda v: Version(str(v))))
-    cand = _clone_candidate(baseline_template, tmp_path / "published_history")
+    # Dropping the latest measured published row of an unchanged subscription
+    # triggers the latest-measured guard.
+    cand = _clone_candidate(synthetic_template, tmp_path / "published_history")
     shutil.rmtree(cand / ".git")
-    _drop_support_row(cand, latest_engine, service="sglang")
+    _drop_support_row(cand, SYNTH_SGLANG_VERSION, service="sglang")
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"latest measured published support record missing",
