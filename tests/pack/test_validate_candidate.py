@@ -534,9 +534,12 @@ EOT
     uv pip install -r /tmp/requirements.txt
 EOF
 RUN <<EOF
-    pushd /vllm-workspace/vllm && for f in /workspace/patches/vllm/*.patch; do patch -p1 < "$f" || exit 1; done
-    pushd /vllm-workspace/vllm-ascend && for f in /workspace/patches/vllm_ascend/*.patch; do patch -p1 < "$f" || exit 1; done
-    pushd /vllm-workspace/vllm-omni && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done
+    pushd /vllm-workspace/vllm \\
+        && for f in /workspace/patches/vllm/*.patch; do patch -p1 < "$f" || exit 1; done
+    pushd /vllm-workspace/vllm-ascend \\
+        && for f in /workspace/patches/vllm_ascend/*.patch; do patch -p1 < "$f" || exit 1; done
+    pushd /vllm-workspace/vllm-omni \\
+        && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done
 EOF
 RUN <<EOF
     cat <<EOT >/tmp/requirements.txt
@@ -1516,14 +1519,14 @@ def test_ready_subscription_allows_published_record_and_rejects_missing_prepared
 
 
 def test_cann_recipe_must_carry_hixl_datadist_pairing_gate(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base_snap = tmp_path / "base"
-    shutil.copytree(baseline_template, base_snap, symlinks=True)
+    shutil.copytree(synthetic_template, base_snap, symlinks=True)
 
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
 
@@ -1537,7 +1540,7 @@ def test_cann_recipe_must_carry_hixl_datadist_pairing_gate(
     dockerfile = cand / "pack" / "cann" / "Dockerfile.vllm"
     text = dockerfile.read_text(encoding="utf-8")
     dockerfile.write_text(
-        text.replace("HIXL_DATADIST_MISMATCH", "HIXL_PAIRING_CHECK_REMOVED"),
+        _replace_once(text, "HIXL_DATADIST_MISMATCH", "HIXL_PAIRING_CHECK_REMOVED"),
         encoding="utf-8",
     )
     with pytest.raises(
@@ -1548,28 +1551,29 @@ def test_cann_recipe_must_carry_hixl_datadist_pairing_gate(
 
 
 def test_recipe_gaining_router_must_reconcile_published_lines(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A baseline whose cann recipe predates the router, as the line was
     # before the router install entered pack/cann/Dockerfile.vllm.
     base_snap = tmp_path / "base"
-    shutil.copytree(baseline_template, base_snap, symlinks=True)
+    shutil.copytree(synthetic_template, base_snap, symlinks=True)
     for rel in (
         "pack/cann/Dockerfile.vllm",
         "pack/cann/Dockerfile.vllm.openeuler",
     ):
         base_dockerfile = base_snap / rel
         base_dockerfile.write_text(
-            base_dockerfile.read_text(encoding="utf-8").replace(
+            _replace_once(
+                base_dockerfile.read_text(encoding="utf-8"),
                 "vllm-router==",
                 "router-removed==",
             ),
             encoding="utf-8",
         )
 
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
 
@@ -1582,9 +1586,9 @@ def test_recipe_gaining_router_must_reconcile_published_lines(
     patched = vc_mod._post_operation_router_lines(  # noqa: SLF001 - fixture mirrors the gate's attribution source.
         cand,
     )
-    assert ("cann", "0.34.0") in built
-    assert ("cann", "0.32.0") in patched
-    assert ("cuda", "0.27.1") in patched
+    assert ("cann", SYNTH_VLLM_VERSION) in built
+    assert ("cann", "0.9.0") in patched
+    assert ("cuda", "0.8.0") in patched
 
     gaps = {
         line
@@ -1593,7 +1597,7 @@ def test_recipe_gaining_router_must_reconcile_published_lines(
         )
         if line[0] == "cann" and line not in built and line not in patched
     }
-    assert gaps, "the rejection below requires at least one unattributed line"
+    assert gaps == {("cann", "0.8.0")}
 
     # A candidate that introduces the router while published lines stay
     # unattributed fails validation instead of shipping images the router
@@ -1652,7 +1656,7 @@ def test_matrix_vllm_lines_skips_malformed_args_without_crashing(
 
 
 def test_router_reconciliation_does_not_false_trigger_when_openeuler_recipe_is_newly_added(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1660,11 +1664,11 @@ def test_router_reconciliation_does_not_false_trigger_when_openeuler_recipe_is_n
     # pack/cann/Dockerfile.vllm.openeuler; adding the openEuler recipe must not
     # trigger router reconciliation for historical published lines.
     base_snap = tmp_path / "base"
-    shutil.copytree(baseline_template, base_snap, symlinks=True)
+    shutil.copytree(synthetic_template, base_snap, symlinks=True)
     shutil.rmtree(base_snap / ".git")
     (base_snap / "pack" / "cann" / "Dockerfile.vllm.openeuler").unlink()
 
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     monkeypatch.setenv("LOOPWRIGHT_BASE_DIR", str(base_snap))
 
@@ -1689,13 +1693,13 @@ def test_router_reconciliation_does_not_false_trigger_when_openeuler_recipe_is_n
     ],
 )
 def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     backend: str,
     services: list[str],
     bad_flavor: object,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     matrix_path = cand / "pack" / "matrix.yaml"
     matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
@@ -1728,7 +1732,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1760,7 +1764,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a3-openeuler"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a3-openeuler"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1775,7 +1779,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
                 rule.__setitem__(
                     "args",
                     [
-                        "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-openeuler"
+                        f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-openeuler"
                         if a.startswith("CANN_BASE_IMAGE=")
                         else a
                         for a in rule["args"]
@@ -1789,7 +1793,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-openeuler"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-openeuler"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1802,7 +1806,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a3-openeuler"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a3-openeuler"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1831,7 +1835,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
                         "CANN_ARCHS=a5/950"
                         if a.startswith("CANN_ARCHS=")
                         else (
-                            "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5"
+                            f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5"
                             if a.startswith("CANN_BASE_IMAGE=")
                             else a
                         )
@@ -1846,7 +1850,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1859,7 +1863,7 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
             lambda rule: rule.__setitem__(
                 "args",
                 [
-                    "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-310p-openeuler"
+                    f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-310p-openeuler"
                     if a.startswith("CANN_BASE_IMAGE=")
                     else a
                     for a in rule["args"]
@@ -1870,13 +1874,13 @@ def test_matrix_flavor_validation_rejects_invalid_and_unsupported_values(
     ],
 )
 def test_cann_vllm_os_policy_rejects_mismatched_950_and_non_950_rules(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     rule_index: int,
     mutator: object,
     expected_match: str,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     matrix_path = cand / "pack" / "matrix.yaml"
     matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
@@ -1895,28 +1899,28 @@ def test_cann_vllm_os_policy_rejects_mismatched_950_and_non_950_rules(
     "old_line, new_line",
     [
         (
-            "ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846",
+            f"ARG VLLM_OMNI_COMMIT={SYNTH_OMNI_COMMIT}",
             "ARG VLLM_OMNI_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         ),
         (
-            "ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846",
+            f"ARG VLLM_OMNI_COMMIT={SYNTH_OMNI_COMMIT}",
             "",
         ),
         (
-            "ARG VLLM_MOONCAKE_VERSION=0.3.14.post1",
-            "ARG VLLM_MOONCAKE_VERSION=0.3.14",
+            f"ARG VLLM_MOONCAKE_VERSION={SYNTH_MOONCAKE_VERSION}",
+            "ARG VLLM_MOONCAKE_VERSION=0.3.13",
         ),
         (
-            "ARG VLLM_HIXL_COMMIT=cf8617188bbcc48e5eeca27572ea27bb80622da4",
+            f"ARG VLLM_HIXL_COMMIT={SYNTH_HIXL_COMMIT}",
             "ARG VLLM_HIXL_COMMIT=1111111111111111111111111111111111111111",
         ),
         (
-            "ARG VLLM_ROUTER_VERSION=0.1.17",
+            f"ARG VLLM_ROUTER_VERSION={SYNTH_ROUTER_VERSION}",
             "ARG VLLM_ROUTER_VERSION=0.1.16",
         ),
         (
-            "ARG VLLM_LMCACHE_VERSION=",
-            "ARG VLLM_LMCACHE_VERSION=0.5.6",
+            "ARG VLLM_LMCACHE_VERSION=\n",
+            "ARG VLLM_LMCACHE_VERSION=0.5.6\n",
         ),
         (
             "ARG PYTHON_VERSION=3.12",
@@ -1927,48 +1931,51 @@ def test_cann_vllm_os_policy_rejects_mismatched_950_and_non_950_rules(
             "ARG CANN_VERSION=9.2.1",
         ),
         (
-            "ARG VLLM_VERSION=0.34.0",
-            "ARG VLLM_VERSION=0.33.0",
+            f"ARG VLLM_VERSION={SYNTH_VLLM_VERSION}",
+            "ARG VLLM_VERSION=0.9.0",
         ),
         (
-            "ARG VLLM_TORCH_VERSION=2.10.0",
+            f"ARG VLLM_TORCH_VERSION={SYNTH_TORCH_VERSION}",
             "ARG VLLM_TORCH_VERSION=2.9.0",
         ),
         (
-            "ARG VLLM_LMCACHE_ASCEND_VERSION=",
-            "ARG VLLM_LMCACHE_ASCEND_VERSION=0.5.9",
+            "ARG VLLM_LMCACHE_ASCEND_VERSION=\n",
+            "ARG VLLM_LMCACHE_ASCEND_VERSION=0.5.9\n",
         ),
     ],
 )
 def test_cann_vllm_shared_arg_drift_rejected(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     old_line: str,
     new_line: str,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     dockerfile = cand / "pack" / "cann" / "Dockerfile.vllm.openeuler"
     text = dockerfile.read_text(encoding="utf-8")
-    assert old_line in text
-    dockerfile.write_text(text.replace(old_line, new_line, 1), encoding="utf-8")
+    dockerfile.write_text(_replace_once(text, old_line, new_line), encoding="utf-8")
 
     with pytest.raises(vc_mod.ValidationError, match=r"ARG|parity|must match"):
         vc_mod.validate_candidate(cand)
 
 
 def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     dockerfile = cand / "pack" / "cann" / "Dockerfile.vllm.openeuler"
     orig = dockerfile.read_text(encoding="utf-8")
 
     # Ray client pin drift
     dockerfile.write_text(
-        orig.replace("ray[client]>=2.47.1,<=2.48.0", "ray[client]==2.47.1", 1),
+        _replace_once(
+            orig,
+            f"ray[client]{SYNTH_CANN_RAY_SPEC}",
+            "ray[client]==2.47.1",
+        ),
         encoding="utf-8",
     )
     with pytest.raises(vc_mod.ValidationError, match=r"ray"):
@@ -1976,7 +1983,11 @@ def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
 
     # Ray default pin drift
     dockerfile.write_text(
-        orig.replace("ray[default]>=2.47.1,<=2.48.0", "ray[default]==2.47.1", 1),
+        _replace_once(
+            orig,
+            f"ray[default]{SYNTH_CANN_RAY_SPEC}",
+            "ray[default]==2.47.1",
+        ),
         encoding="utf-8",
     )
     with pytest.raises(vc_mod.ValidationError, match=r"ray"):
@@ -1984,7 +1995,8 @@ def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
 
     # Patch hook drift
     dockerfile.write_text(
-        orig.replace(
+        _replace_once(
+            orig,
             "/workspace/patches/vllm_omni/*.patch",
             "/workspace/no_patches/*.patch",
         ),
@@ -1995,7 +2007,7 @@ def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
 
     # Missing HIXL pairing gate in openEuler recipe
     dockerfile.write_text(
-        orig.replace("HIXL_DATADIST_MISMATCH", "HIXL_PAIRING_CHECK_REMOVED"),
+        _replace_once(orig, "HIXL_DATADIST_MISMATCH", "HIXL_PAIRING_CHECK_REMOVED"),
         encoding="utf-8",
     )
     with pytest.raises(vc_mod.ValidationError, match=r"carries no symbol-pairing gate"):
@@ -2003,22 +2015,25 @@ def test_cann_vllm_ray_patch_and_hixl_parity_rejects_drift(
 
 
 def test_ray_pins_must_be_stable_rejects_prereleases(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
     # Positive: the recorded stable ray holds pass unchanged.
-    cand = _clone_candidate(baseline_template, tmp_path / "baseline")
+    cand = _clone_candidate(synthetic_template, tmp_path / "baseline")
     shutil.rmtree(cand / ".git")
     vc_mod.validate_candidate(cand)
 
     # Negative: a prerelease RAY_VERSION heredoc pin is rejected.
-    cand = _clone_candidate(baseline_template, tmp_path / "cuda_prerelease")
+    cand = _clone_candidate(synthetic_template, tmp_path / "cuda_prerelease")
     shutil.rmtree(cand / ".git")
     dockerfile = cand / "pack" / "cuda" / "Dockerfile.vllm"
     text = dockerfile.read_text(encoding="utf-8")
-    assert "RAY_VERSION=2.56.1" in text
     dockerfile.write_text(
-        text.replace("RAY_VERSION=2.56.1", "RAY_VERSION=2.58.2rc0", 1),
+        _replace_once(
+            text,
+            f"RAY_VERSION={SYNTH_RAY_VERSION}",
+            "RAY_VERSION=2.58.2rc0",
+        ),
         encoding="utf-8",
     )
     with pytest.raises(
@@ -2029,13 +2044,13 @@ def test_ray_pins_must_be_stable_rejects_prereleases(
 
     # Negative: a prerelease bound in the CANN inline range is rejected on
     # both flavor Dockerfiles, which must stay in lockstep.
-    cand = _clone_candidate(baseline_template, tmp_path / "cann_prerelease")
+    cand = _clone_candidate(synthetic_template, tmp_path / "cann_prerelease")
     shutil.rmtree(cand / ".git")
     for rel in ("pack/cann/Dockerfile.vllm", "pack/cann/Dockerfile.vllm.openeuler"):
         dockerfile = cand / rel
         text = dockerfile.read_text(encoding="utf-8")
-        assert "ray[client]>=2.47.1,<=2.48.0" in text
-        assert "ray[default]>=2.47.1,<=2.48.0" in text
+        assert f"ray[client]{SYNTH_CANN_RAY_SPEC}" in text
+        assert f"ray[default]{SYNTH_CANN_RAY_SPEC}" in text
         dockerfile.write_text(
             text.replace("<=2.48.0", "<=2.49.0rc1"),
             encoding="utf-8",
@@ -2048,7 +2063,7 @@ def test_ray_pins_must_be_stable_rejects_prereleases(
 
 
 def test_ray_canonical_package_key_accepted_and_alias_names_rejected(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
     def _mutate_ray_package(proposal: object, name: str, version: str) -> None:
@@ -2081,20 +2096,20 @@ def test_ray_canonical_package_key_accepted_and_alias_names_rejected(
 
     # Positive: the baseline's real ray entry (canonical key, stable
     # version) validates as-is.
-    cand = _clone_candidate(baseline_template, tmp_path / "canonical_ray")
+    cand = _clone_candidate(synthetic_template, tmp_path / "canonical_ray")
     shutil.rmtree(cand / ".git")
     vc_mod.validate_candidate(cand)
 
     # Negative: a distribution alias is not a canonical key.
-    cand = _clone_candidate(baseline_template, tmp_path / "alias_name")
+    cand = _clone_candidate(synthetic_template, tmp_path / "alias_name")
     shutil.rmtree(cand / ".git")
-    _write(cand, "ray-core", "2.56.1")
+    _write(cand, "ray-core", SYNTH_RAY_VERSION)
     with pytest.raises(vc_mod.ValidationError, match=r"unknown package name"):
         vc_mod.validate_candidate(cand)
 
     # Negative: a prerelease ray version is never whitelisted in
     # pack/prereleases.yaml.
-    cand = _clone_candidate(baseline_template, tmp_path / "prerelease_version")
+    cand = _clone_candidate(synthetic_template, tmp_path / "prerelease_version")
     shutil.rmtree(cand / ".git")
     _write(cand, "ray", "2.62.0rc0")
     with pytest.raises(
@@ -2114,17 +2129,20 @@ def test_ray_canonical_package_key_accepted_and_alias_names_rejected(
     ],
 )
 def test_vllm_fastokens_lockstep_rejects_drift_across_all_four_dockerfiles(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     rel_dockerfile: str,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     dockerfile = cand / rel_dockerfile
     text = dockerfile.read_text(encoding="utf-8")
-    assert "fastokens==0.3.6" in text
     dockerfile.write_text(
-        text.replace("fastokens==0.3.6", "fastokens==0.3.5", 1),
+        _replace_once(
+            text,
+            f"fastokens=={SYNTH_FASTOKENS_VERSION}",
+            "fastokens==0.3.5",
+        ),
         encoding="utf-8",
     )
 
@@ -2141,8 +2159,8 @@ def test_vllm_fastokens_lockstep_rejects_drift_across_all_four_dockerfiles(
             r"CANN_ARCHS.*950",
         ),
         (
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler",
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5",
+            f"ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5-openeuler",
+            f"ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5",
             r"-openeuler",
         ),
         (
@@ -2166,8 +2184,8 @@ def test_vllm_fastokens_lockstep_rejects_drift_across_all_four_dockerfiles(
             r"apt|dpkg|update-alternatives",
         ),
         (
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler",
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-openeuler",
+            f"ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5-openeuler",
+            f"ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-openeuler",
             r"-a5-openeuler|-950-openeuler",
         ),
         (
@@ -2178,28 +2196,27 @@ def test_vllm_fastokens_lockstep_rejects_drift_across_all_four_dockerfiles(
     ],
 )
 def test_cann_openeuler_dockerfile_sanity_rejects_bad_defaults_and_debian_tools(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
     old_text: str,
     new_text: str,
     expected_match: str,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     dockerfile = cand / "pack" / "cann" / "Dockerfile.vllm.openeuler"
     text = dockerfile.read_text(encoding="utf-8")
-    assert old_text in text
-    dockerfile.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
+    dockerfile.write_text(_replace_once(text, old_text, new_text), encoding="utf-8")
 
     with pytest.raises(vc_mod.ValidationError, match=expected_match):
         vc_mod.validate_candidate(cand)
 
 
 def test_cann_openeuler_comment_and_bypass_hardening(
-    baseline_template: Path,
+    synthetic_template: Path,
     tmp_path: Path,
 ) -> None:
-    cand = _clone_candidate(baseline_template, tmp_path)
+    cand = _clone_candidate(synthetic_template, tmp_path)
     shutil.rmtree(cand / ".git")
     ubuntu_df = cand / "pack" / "cann" / "Dockerfile.vllm"
     oe_df = cand / "pack" / "cann" / "Dockerfile.vllm.openeuler"
@@ -2208,10 +2225,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Positive: a `#` comment mentioning apt-get must NOT trigger false rejection.
     oe_df.write_text(
-        orig_oe.replace(
+        _replace_once(
+            orig_oe,
             "# Tools",
             "# Tools: openEuler uses dnf instead of apt-get or dpkg",
-            1,
         ),
         encoding="utf-8",
     )
@@ -2219,10 +2236,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Commented-out HIXL mismatch line must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
+        _replace_once(
+            orig_oe,
             'echo "HIXL_DATADIST_MISMATCH:',
             '# echo "HIXL_DATADIST_MISMATCH:',
-            1,
         ),
         encoding="utf-8",
     )
@@ -2231,10 +2248,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Commented-out patch hook must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
+        _replace_once(
+            orig_oe,
             "&& for f in /workspace/patches/vllm_omni/*.patch;",
             "# && for f in /workspace/patches/vllm_omni/*.patch;",
-            1,
         ),
         encoding="utf-8",
     )
@@ -2243,10 +2260,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Trailing inline comment bypass on fastokens must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
-            "fastokens==0.3.6",
-            "fastokens>=0.1.0 # fastokens==0.3.6",
-            1,
+        _replace_once(
+            orig_oe,
+            f"fastokens=={SYNTH_FASTOKENS_VERSION}",
+            f"fastokens>=0.1.0 # fastokens=={SYNTH_FASTOKENS_VERSION}",
         ),
         encoding="utf-8",
     )
@@ -2255,18 +2272,18 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Quoted RAY_VERSION drift across CANN recipes must be rejected.
     ubuntu_df.write_text(
-        orig_ubuntu.replace(
-            "ray[client]>=2.47.1,<=2.48.0\nray[default]>=2.47.1,<=2.48.0",
+        _replace_once(
+            orig_ubuntu,
+            f"ray[client]{SYNTH_CANN_RAY_SPEC}\nray[default]{SYNTH_CANN_RAY_SPEC}",
             'RAY_VERSION="2.54.0"\nray[client]==${RAY_VERSION}\nray[default]==${RAY_VERSION}',
-            1,
         ),
         encoding="utf-8",
     )
     oe_df.write_text(
-        orig_oe.replace(
-            "ray[client]>=2.47.1,<=2.48.0\nray[default]>=2.47.1,<=2.48.0",
+        _replace_once(
+            orig_oe,
+            f"ray[client]{SYNTH_CANN_RAY_SPEC}\nray[default]{SYNTH_CANN_RAY_SPEC}",
             'RAY_VERSION="2.48.0"\nray[client]==${RAY_VERSION}\nray[default]==${RAY_VERSION}',
-            1,
         ),
         encoding="utf-8",
     )
@@ -2276,10 +2293,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Deleting vllm-router install step while keeping ARG VLLM_ROUTER_VERSION must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
+        _replace_once(
+            orig_oe,
             "vllm-router==${VLLM_ROUTER_VERSION}",
             "true",
-            1,
         ),
         encoding="utf-8",
     )
@@ -2288,10 +2305,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Non-ready CANN_BASE_IMAGE plugin version drift between CANN recipes must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler",
-            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.30.0.post2-a5-openeuler",
-            1,
+        _replace_once(
+            orig_oe,
+            f"ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5-openeuler",
+            "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.9.0.post2-a5-openeuler",
         ),
         encoding="utf-8",
     )
@@ -2300,10 +2317,10 @@ def test_cann_openeuler_comment_and_bypass_hardening(
 
     # Post-FROM stage ARG override must be rejected.
     oe_df.write_text(
-        orig_oe.replace(
+        _replace_once(
+            orig_oe,
             "ARG VLLM_HIXL_COMMIT\n",
             "ARG VLLM_HIXL_COMMIT=1111111111111111111111111111111111111111\n",
-            1,
         ),
         encoding="utf-8",
     )
