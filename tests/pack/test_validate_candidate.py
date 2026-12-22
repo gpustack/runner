@@ -109,10 +109,745 @@ def baseline_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _build_candidate_workspace(base, with_git=True)
 
 
-def _clone_candidate(baseline_template: Path, tmp_path: Path) -> Path:
+def _clone_candidate(template: Path, tmp_path: Path) -> Path:
     cand = tmp_path / "candidate"
-    shutil.copytree(baseline_template, cand, symlinks=True)
+    shutil.copytree(template, cand, symlinks=True)
     return cand
+
+
+def _replace_once(text: str, old: str, new: str) -> str:
+    assert old in text, f"expected substring not found: {old!r}"
+    return text.replace(old, new, 1)
+
+
+SYNTH_VLLM_VERSION = "1.0.0"
+SYNTH_VLLM_ASCEND_VERSION = "1.0.0rc1"
+SYNTH_SGLANG_VERSION = "2.0.0"
+SYNTH_TORCH_VERSION = "2.10.0"
+SYNTH_RAY_VERSION = "2.56.1"
+SYNTH_CANN_RAY_SPEC = ">=2.47.1,<=2.48.0"
+SYNTH_FASTOKENS_VERSION = "0.3.6"
+SYNTH_LMCACHE_VERSION = "0.5.7"
+SYNTH_MOONCAKE_VERSION = "0.3.14"
+SYNTH_ROUTER_VERSION = "0.1.17"
+SYNTH_HIXL_COMMIT = "1234567890abcdef1234567890abcdef12345678"
+SYNTH_OMNI_COMMIT = "abcdef1234567890abcdef1234567890abcdef12"
+SYNTH_SOURCE_URL = "https://github.com/gpustack/runner/releases/tag/v1.0.0"
+
+
+def _write_text(root: Path, rel: str, content: str) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _build_synthetic_candidate_workspace(
+    tmp_path: Path,
+    *,
+    with_git: bool = True,
+) -> Path:
+    """Build a minimal, self-contained candidate workspace for rule behavior tests."""
+    cand = tmp_path / "synthetic_candidate"
+    cand.mkdir()
+
+    # Copy only the packaging helper scripts exercised by validate_candidate.py.
+    for script_rel in (
+        "pack/resolve_dockerfile.sh",
+        "pack/expand_matrix.sh",
+        "pack/promote_support.py",
+    ):
+        src = REPO_ROOT / script_rel
+        dst = cand / script_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+    _write_text(
+        cand,
+        ".auto-sync/taskpack.yaml",
+        yaml.safe_dump(
+            {
+                "apiVersion": "loopwright.dev/v1alpha1",
+                "kind": "Taskpack",
+                "metadata": {"name": "auto-sync"},
+                "spec": {
+                    "scope": {
+                        "writable": [
+                            ".auto-sync/proposal.json",
+                            "pack/matrix.yaml",
+                            "pack/cuda/**",
+                            "pack/rocm/**",
+                            "pack/cann/**",
+                            "docs/support-records.md",
+                            "docs/supported-runners.md",
+                            "README.md",
+                        ],
+                        "protected": [
+                            ".claude/**",
+                            "AGENTS.md",
+                            "pack/cuda/Dockerfile.voxbox",
+                            "pack/cann/Dockerfile.mindie",
+                            "pack/cann/patches/hixl/**",
+                        ],
+                    },
+                    "instructions": [".auto-sync/instructions.md"],
+                    "proposal": {"path": ".auto-sync/proposal.json"},
+                    "memory": {"directory": ".auto-sync/memory"},
+                    "verification": {
+                        "localChecks": [
+                            {
+                                "id": "runner-static-checks",
+                                "implementation": "command.v1",
+                                "parameters": {
+                                    "script": ".auto-sync/checks/validate_candidate.sh",
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+            sort_keys=False,
+        ),
+    )
+    _write_text(cand, ".auto-sync/instructions.md", "# Synthetic instructions\n")
+    _write_text(
+        cand,
+        ".auto-sync/checks/validate_candidate.sh",
+        "#!/usr/bin/env bash\nexit 0\n",
+    )
+    _write_text(
+        cand,
+        ".auto-sync/digests.lock.json",
+        json.dumps(
+            {
+                "version": 1,
+                "taskpack": "auto-sync",
+                "entries": [
+                    {
+                        "path": ".auto-sync/checks",
+                        "kind": "directory",
+                        "sha256": _compute_lock_entry_sha256(
+                            cand,
+                            ".auto-sync/checks",
+                            "directory",
+                        ),
+                    },
+                    {
+                        "path": ".auto-sync/instructions.md",
+                        "kind": "file",
+                        "sha256": _compute_lock_entry_sha256(
+                            cand,
+                            ".auto-sync/instructions.md",
+                            "file",
+                        ),
+                    },
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+    )
+    _write_text(cand, ".auto-sync/memory/.gitkeep", "")
+
+    proposal = {
+        "schema_version": 1,
+        "summary": "Synthetic baseline candidate for validator unit tests.",
+        "versions": {
+            "vllm": f"v{SYNTH_VLLM_VERSION}",
+            "sglang": f"v{SYNTH_SGLANG_VERSION}",
+            "vllm-ascend": f"v{SYNTH_VLLM_ASCEND_VERSION}",
+        },
+        "subscriptions": {
+            "cuda/vllm": {
+                "status": "unchanged",
+                "engine_version": SYNTH_VLLM_VERSION,
+                "plugin_version": None,
+                "reason": "Synthetic baseline cuda/vllm.",
+                "packages": [
+                    {
+                        "name": "ray",
+                        "version": SYNTH_RAY_VERSION,
+                        "decision": "retain",
+                        "reason": "Synthetic stable ray pin.",
+                        "sources": [SYNTH_SOURCE_URL],
+                    },
+                ],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+            "cuda/sglang": {
+                "status": "unchanged",
+                "engine_version": SYNTH_SGLANG_VERSION,
+                "plugin_version": None,
+                "reason": "Synthetic baseline cuda/sglang.",
+                "packages": [],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+            "rocm/vllm": {
+                "status": "unchanged",
+                "engine_version": SYNTH_VLLM_VERSION,
+                "plugin_version": None,
+                "reason": "Synthetic baseline rocm/vllm.",
+                "packages": [],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+            "rocm/sglang": {
+                "status": "unchanged",
+                "engine_version": SYNTH_SGLANG_VERSION,
+                "plugin_version": None,
+                "reason": "Synthetic baseline rocm/sglang.",
+                "packages": [],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+            "cann/vllm": {
+                "status": "unchanged",
+                "engine_version": SYNTH_VLLM_VERSION,
+                "plugin_version": SYNTH_VLLM_ASCEND_VERSION,
+                "reason": "Synthetic baseline cann/vllm.",
+                "packages": [],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+            "cann/sglang": {
+                "status": "unchanged",
+                "engine_version": SYNTH_SGLANG_VERSION,
+                "plugin_version": None,
+                "reason": "Synthetic baseline cann/sglang.",
+                "packages": [],
+                "patches": [],
+                "sources": [SYNTH_SOURCE_URL],
+            },
+        },
+    }
+    _write_text(
+        cand,
+        ".auto-sync/proposal.json",
+        json.dumps(proposal, indent=2) + "\n",
+    )
+
+    _write_text(
+        cand,
+        "pack/prereleases.yaml",
+        "packages:\n  - lmcache\n  - lmcache-ascend\n  - vllm-ascend\n  - vllm-omni\n",
+    )
+    _write_text(
+        cand,
+        "pack/matrix.yaml",
+        yaml.safe_dump(
+            {
+                "rules": [
+                    {
+                        "backend": "cann",
+                        "flavor": "openeuler",
+                        "services": ["vllm"],
+                        "args": [
+                            "CANN_VERSION=9.3.0",
+                            "CANN_ARCHS=950",
+                            "PYTHON_VERSION=3.12",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5-openeuler",
+                        ],
+                    },
+                    {
+                        "backend": "cann",
+                        "services": ["vllm"],
+                        "args": [
+                            "CANN_VERSION=9.3.0",
+                            "CANN_ARCHS=a3",
+                            "PYTHON_VERSION=3.12",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a3",
+                        ],
+                    },
+                    {
+                        "backend": "cann",
+                        "services": ["vllm"],
+                        "args": [
+                            "CANN_VERSION=9.3.0",
+                            "CANN_ARCHS=910b",
+                            "PYTHON_VERSION=3.12",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}",
+                        ],
+                    },
+                    {
+                        "backend": "cann",
+                        "services": ["vllm"],
+                        "args": [
+                            "CANN_VERSION=9.3.0",
+                            "CANN_ARCHS=310p",
+                            "PYTHON_VERSION=3.12",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-310p",
+                        ],
+                    },
+                    {
+                        "backend": "cann",
+                        "services": ["sglang"],
+                        "args": [
+                            "CANN_VERSION=9.2.0",
+                            "CANN_ARCHS=a3",
+                            "PYTHON_VERSION=3.12",
+                            f"SGLANG_VERSION={SYNTH_SGLANG_VERSION}",
+                            f"SGLANG_BASE_IMAGE=lmsysorg/sglang-npu:v{SYNTH_SGLANG_VERSION}-cann9.2.0-a3",
+                        ],
+                    },
+                    {
+                        "backend": "rocm",
+                        "services": ["vllm"],
+                        "platforms": ["linux/amd64"],
+                        "args": [
+                            "ROCM_VERSION=10.1.0",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v{SYNTH_VLLM_VERSION}",
+                        ],
+                    },
+                    {
+                        "backend": "rocm",
+                        "services": ["sglang"],
+                        "platforms": ["linux/amd64"],
+                        "args": [
+                            "ROCM_VERSION=10.0.0",
+                            f"SGLANG_VERSION={SYNTH_SGLANG_VERSION}",
+                            f"SGLANG_BASE_IMAGE=lmsysorg/sglang-rocm:v{SYNTH_SGLANG_VERSION}-rocm10-mi30x",
+                        ],
+                    },
+                    {
+                        "backend": "cuda",
+                        "services": ["vllm"],
+                        "args": [
+                            "CUDA_VERSION=13.2.1",
+                            f"VLLM_VERSION={SYNTH_VLLM_VERSION}",
+                            f"VLLM_BASE_IMAGE=vllm/vllm-openai:v{SYNTH_VLLM_VERSION}",
+                        ],
+                    },
+                    {
+                        "backend": "cuda",
+                        "services": ["sglang"],
+                        "args": [
+                            "CUDA_VERSION=13.0.3",
+                            f"SGLANG_VERSION={SYNTH_SGLANG_VERSION}",
+                            f"SGLANG_BASE_IMAGE=lmsysorg/sglang:v{SYNTH_SGLANG_VERSION}-cu130",
+                        ],
+                    },
+                ],
+            },
+            sort_keys=False,
+        ),
+    )
+
+    _write_text(
+        cand,
+        "pack/cuda/Dockerfile.vllm",
+        f"""ARG PYTHON_VERSION=3.12
+ARG CUDA_VERSION=13.2.1
+ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v{SYNTH_VLLM_VERSION}
+ARG VLLM_VERSION={SYNTH_VLLM_VERSION}
+ARG VLLM_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG VLLM_LMCACHE_VERSION={SYNTH_LMCACHE_VERSION}
+ARG VLLM_ROUTER_VERSION={SYNTH_ROUTER_VERSION}
+
+FROM ${{VLLM_BASE_IMAGE}} AS vllm
+RUN <<EOF
+    RAY_VERSION={SYNTH_RAY_VERSION}
+    uv pip install vllm-router==${{VLLM_ROUTER_VERSION}}
+    uv pip install ray[client]==${{RAY_VERSION}} ray[default]==${{RAY_VERSION}}
+    uv pip install fastokens=={SYNTH_FASTOKENS_VERSION}
+EOF
+""",
+    )
+    _write_text(
+        cand,
+        "pack/cuda/Dockerfile.sglang",
+        f"""ARG PYTHON_VERSION=3.12
+ARG CUDA_VERSION=13.0.3
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v{SYNTH_SGLANG_VERSION}-cu130
+ARG SGLANG_VERSION={SYNTH_SGLANG_VERSION}
+ARG SGLANG_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG SGLANG_LMCACHE_VERSION={SYNTH_LMCACHE_VERSION}
+
+FROM ${{SGLANG_BASE_IMAGE}} AS sglang
+RUN echo synthetic
+""",
+    )
+    _write_text(cand, "pack/cuda/Dockerfile.voxbox", "FROM scratch AS voxbox\n")
+
+    _write_text(
+        cand,
+        "pack/rocm/Dockerfile.vllm",
+        f"""ARG PYTHON_VERSION=3.12
+ARG ROCM_VERSION=10.1.0
+ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v{SYNTH_VLLM_VERSION}
+ARG VLLM_VERSION={SYNTH_VLLM_VERSION}
+ARG VLLM_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG VLLM_LMCACHE_VERSION={SYNTH_LMCACHE_VERSION}
+ARG VLLM_ROUTER_VERSION={SYNTH_ROUTER_VERSION}
+
+FROM ${{VLLM_BASE_IMAGE}} AS vllm
+RUN <<EOF
+    RAY_VERSION={SYNTH_RAY_VERSION}
+    uv pip install vllm-router==${{VLLM_ROUTER_VERSION}}
+    uv pip install ray[client]==${{RAY_VERSION}} ray[default]==${{RAY_VERSION}}
+    uv pip install fastokens=={SYNTH_FASTOKENS_VERSION}
+EOF
+""",
+    )
+    _write_text(
+        cand,
+        "pack/rocm/Dockerfile.sglang",
+        f"""ARG PYTHON_VERSION=3.12
+ARG ROCM_VERSION=10.0.0
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang-rocm:v{SYNTH_SGLANG_VERSION}-rocm10-mi30x
+ARG SGLANG_VERSION={SYNTH_SGLANG_VERSION}
+ARG SGLANG_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG SGLANG_LMCACHE_VERSION={SYNTH_LMCACHE_VERSION}
+
+FROM ${{SGLANG_BASE_IMAGE}} AS sglang
+RUN echo synthetic
+""",
+    )
+
+    cann_common_tail = f"""
+FROM ${{CANN_BASE_IMAGE}} AS vllm-build-hixl
+ARG VLLM_HIXL_COMMIT
+RUN <<EOF
+    for f in /workspace/patches/hixl/*.patch; do patch -p1 < "$f"; done
+EOF
+
+FROM ${{CANN_BASE_IMAGE}} AS vllm
+RUN <<EOF
+    datadist="$(find "${{ASCEND_HOME_PATH}}" -name libllm_datadist.so -print -quit)"
+    if [[ -n "${{missing}}" ]]; then
+        echo "HIXL_DATADIST_MISMATCH: ${{hixl_host}} lacks symbols ${{datadist}} needs:" >&2
+        exit 1
+    fi
+EOF
+RUN <<EOF
+    uv pip install vllm-router==${{VLLM_ROUTER_VERSION}}
+    command -v vllm-router >/dev/null
+    cat <<EOT >/tmp/requirements.txt
+ray[client]{SYNTH_CANN_RAY_SPEC}
+ray[default]{SYNTH_CANN_RAY_SPEC}
+EOT
+    uv pip install -r /tmp/requirements.txt
+EOF
+RUN <<EOF
+    pushd /vllm-workspace/vllm && for f in /workspace/patches/vllm/*.patch; do patch -p1 < "$f" || exit 1; done
+    pushd /vllm-workspace/vllm-ascend && for f in /workspace/patches/vllm_ascend/*.patch; do patch -p1 < "$f" || exit 1; done
+    pushd /vllm-workspace/vllm-omni && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done
+EOF
+RUN <<EOF
+    cat <<EOT >/tmp/requirements.txt
+fastokens=={SYNTH_FASTOKENS_VERSION}
+EOT
+    uv pip install -r /tmp/requirements.txt
+EOF
+"""
+
+    _write_text(
+        cand,
+        "pack/cann/Dockerfile.vllm",
+        f"""ARG PYTHON_VERSION=3.12
+ARG CANN_VERSION=9.3.0
+ARG CANN_ARCHS=910b
+ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}
+ARG VLLM_VERSION={SYNTH_VLLM_VERSION}
+ARG VLLM_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG VLLM_LMCACHE_VERSION=
+ARG VLLM_LMCACHE_ASCEND_VERSION=
+ARG VLLM_MOONCAKE_VERSION={SYNTH_MOONCAKE_VERSION}
+ARG VLLM_ROUTER_VERSION={SYNTH_ROUTER_VERSION}
+ARG VLLM_HIXL_COMMIT={SYNTH_HIXL_COMMIT}
+ARG VLLM_OMNI_COMMIT={SYNTH_OMNI_COMMIT}
+{cann_common_tail}
+""",
+    )
+    _write_text(
+        cand,
+        "pack/cann/Dockerfile.vllm.openeuler",
+        f"""ARG PYTHON_VERSION=3.12
+ARG CANN_VERSION=9.3.0
+ARG CANN_ARCHS=950
+ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v{SYNTH_VLLM_ASCEND_VERSION}-a5-openeuler
+ARG VLLM_VERSION={SYNTH_VLLM_VERSION}
+ARG VLLM_TORCH_VERSION={SYNTH_TORCH_VERSION}
+ARG VLLM_LMCACHE_VERSION=
+ARG VLLM_LMCACHE_ASCEND_VERSION=
+ARG VLLM_MOONCAKE_VERSION={SYNTH_MOONCAKE_VERSION}
+ARG VLLM_ROUTER_VERSION={SYNTH_ROUTER_VERSION}
+ARG VLLM_HIXL_COMMIT={SYNTH_HIXL_COMMIT}
+ARG VLLM_OMNI_COMMIT={SYNTH_OMNI_COMMIT}
+
+FROM ${{CANN_BASE_IMAGE}} AS vllm-build
+RUN <<EOF
+    # Tools
+    dnf install -y jemalloc
+    dnf clean all
+EOF
+RUN <<EOF
+    cat <<EOT >/usr/local/bin/vllm
+#!/usr/bin/bash
+export LD_PRELOAD=/usr/lib64/libjemalloc.so.2:\\${{LD_PRELOAD}}
+EOT
+EOF
+{cann_common_tail}
+""",
+    )
+    _write_text(
+        cand,
+        "pack/cann/Dockerfile.sglang",
+        f"""ARG PYTHON_VERSION=3.12
+ARG CANN_VERSION=9.2.0
+ARG CANN_ARCHS=a3
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang-npu:v{SYNTH_SGLANG_VERSION}-cann9.2.0-a3
+ARG SGLANG_VERSION={SYNTH_SGLANG_VERSION}
+ARG SGLANG_TORCH_VERSION={SYNTH_TORCH_VERSION}
+
+FROM ${{SGLANG_BASE_IMAGE}} AS sglang
+RUN echo synthetic
+""",
+    )
+    _write_text(cand, "pack/cann/Dockerfile.mindie", "FROM scratch AS mindie\n")
+
+    for patch_rel in (
+        "pack/cann/patches/vllm/001_fix.patch",
+        "pack/cann/patches/vllm_ascend/001_fix.patch",
+        "pack/cann/patches/vllm_omni/001_fix.patch",
+        "pack/cann/patches/hixl/001_fix.patch",
+    ):
+        _write_text(cand, patch_rel, "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-a\n+b\n")
+
+    # Minimal post-operation fixture covering one CANN line (0.9.0) and one CUDA line (0.8.0).
+    _write_text(
+        cand,
+        "pack/.post_operation/20260101_vllm_install_router/Dockerfile",
+        "FROM scratch AS vllm\nRUN uv pip install vllm-router==0.1.17\n",
+    )
+    _write_text(
+        cand,
+        "pack/.post_operation/20260101_vllm_install_router/matrix.yaml",
+        yaml.safe_dump(
+            {
+                "rules": [
+                    {
+                        "backend": "cann",
+                        "services": ["vllm"],
+                        "args": ["CANN_VERSION=9.2.0", "VLLM_VERSION=0.9.0"],
+                    },
+                    {
+                        "backend": "cuda",
+                        "services": ["vllm"],
+                        "args": ["CUDA_VERSION=12.9.0", "VLLM_VERSION=0.8.0"],
+                    },
+                ],
+            },
+            sort_keys=False,
+        ),
+    )
+
+    _write_text(
+        cand,
+        "README.md",
+        "# GPUStack Runner\n\nSee [Supported runners](docs/supported-runners.md).\n",
+    )
+    _write_text(
+        cand,
+        "docs/supported-runners.md",
+        f"""# Supported runners
+
+### Ascend CANN
+
+| CANN Version <br/> (Variant) | vLLM | SGLang |
+|---|---|---|
+| 9.3 (950/A5) | `{SYNTH_VLLM_VERSION}`(rc) | |
+| 9.3 (A3/910C) | `{SYNTH_VLLM_VERSION}`(rc) | |
+| 9.3 (910B) | `{SYNTH_VLLM_VERSION}`(rc), `0.9.0`(rc), `0.8.0`(rc) | |
+| 9.3 (310P) | `{SYNTH_VLLM_VERSION}`(rc) | |
+| 9.2 (A3/910C) | | `{SYNTH_SGLANG_VERSION}` |
+
+### AMD ROCm
+
+| ROCm Version <br/> (Variant) | vLLM | SGLang |
+|---|---|---|
+| 10.1 | `{SYNTH_VLLM_VERSION}` | |
+| 10.0 | | `{SYNTH_SGLANG_VERSION}` |
+
+### NVIDIA CUDA
+
+| CUDA Version <br/> (Variant) | vLLM | SGLang |
+|---|---|---|
+| 13.2 | `{SYNTH_VLLM_VERSION}` | |
+| 13.0 | | `{SYNTH_SGLANG_VERSION}` |
+""",
+    )
+    _write_text(
+        cand,
+        "docs/support-records.md",
+        f"""# Support records
+
+<!-- runner-support-records:start -->
+| Backend | Runtime | Service | Variant | Engine | Plugin | Platforms | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| cuda | 13.2 | vllm | - | {SYNTH_VLLM_VERSION} | - | linux/amd64, linux/arm64 | published |
+| cuda | 13.0 | sglang | - | {SYNTH_SGLANG_VERSION} | - | linux/amd64, linux/arm64 | published |
+| rocm | 10.1 | vllm | - | {SYNTH_VLLM_VERSION} | - | linux/amd64 | published |
+| rocm | 10.0 | sglang | - | {SYNTH_SGLANG_VERSION} | - | linux/amd64 | published |
+| cann | 9.3 | vllm | 950 | {SYNTH_VLLM_VERSION} | {SYNTH_VLLM_ASCEND_VERSION} | linux/amd64, linux/arm64 | published |
+| cann | 9.3 | vllm | a3 | {SYNTH_VLLM_VERSION} | {SYNTH_VLLM_ASCEND_VERSION} | linux/amd64, linux/arm64 | published |
+| cann | 9.3 | vllm | 910b | {SYNTH_VLLM_VERSION} | {SYNTH_VLLM_ASCEND_VERSION} | linux/amd64, linux/arm64 | published |
+| cann | 9.3 | vllm | 310p | {SYNTH_VLLM_VERSION} | {SYNTH_VLLM_ASCEND_VERSION} | linux/amd64, linux/arm64 | published |
+| cann | 9.3 | vllm | 910b | 0.9.0 | 0.9.0rc1 | linux/amd64, linux/arm64 | published |
+| cann | 9.3 | vllm | 910b | 0.8.0 | 0.8.0rc1 | linux/amd64, linux/arm64 | published |
+| cann | 9.2 | sglang | a3 | {SYNTH_SGLANG_VERSION} | - | linux/amd64, linux/arm64 | published |
+<!-- runner-support-records:end -->
+""",
+    )
+
+    def _catalog_entries(
+        backend: str,
+        runtime: str,
+        service: str,
+        version: str,
+        platforms: tuple[str, ...],
+        *,
+        variant: str = "",
+        plugin: str | None = None,
+    ) -> list[dict[str, object]]:
+        rows: list[dict[str, object]] = []
+        for platform in platforms:
+            entry: dict[str, object] = {
+                "backend": backend,
+                "backend_version": runtime,
+                "backend_variant": variant,
+                "service": service,
+                "service_version": version,
+                "platform": platform,
+                "deprecated": False,
+            }
+            if plugin is not None:
+                entry["dependencies"] = {"vllm-ascend": plugin}
+            rows.append(entry)
+        return rows
+
+    both_platforms = ("linux/amd64", "linux/arm64")
+    amd64_only = ("linux/amd64",)
+    catalog = [
+        *_catalog_entries("cuda", "13.2", "vllm", SYNTH_VLLM_VERSION, both_platforms),
+        *_catalog_entries(
+            "cuda",
+            "13.0",
+            "sglang",
+            SYNTH_SGLANG_VERSION,
+            both_platforms,
+        ),
+        *_catalog_entries("rocm", "10.1", "vllm", SYNTH_VLLM_VERSION, amd64_only),
+        *_catalog_entries("rocm", "10.0", "sglang", SYNTH_SGLANG_VERSION, amd64_only),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            SYNTH_VLLM_VERSION,
+            both_platforms,
+            variant="950",
+            plugin=SYNTH_VLLM_ASCEND_VERSION,
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            SYNTH_VLLM_VERSION,
+            both_platforms,
+            variant="a3",
+            plugin=SYNTH_VLLM_ASCEND_VERSION,
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            SYNTH_VLLM_VERSION,
+            both_platforms,
+            variant="910b",
+            plugin=SYNTH_VLLM_ASCEND_VERSION,
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            SYNTH_VLLM_VERSION,
+            both_platforms,
+            variant="310p",
+            plugin=SYNTH_VLLM_ASCEND_VERSION,
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            "0.9.0",
+            both_platforms,
+            variant="910b",
+            plugin="0.9.0rc1",
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.3",
+            "vllm",
+            "0.8.0",
+            both_platforms,
+            variant="910b",
+            plugin="0.8.0rc1",
+        ),
+        *_catalog_entries(
+            "cann",
+            "9.2",
+            "sglang",
+            SYNTH_SGLANG_VERSION,
+            both_platforms,
+            variant="a3",
+        ),
+    ]
+    _write_text(
+        cand,
+        "gpustack_runner/runner.py.json",
+        json.dumps(catalog, indent=2) + "\n",
+    )
+
+    if with_git:
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test Bot",
+            "GIT_AUTHOR_EMAIL": "bot@gpustack.ai",
+            "GIT_COMMITTER_NAME": "Test Bot",
+            "GIT_COMMITTER_EMAIL": "bot@gpustack.ai",
+        }
+        subprocess.run([git_bin, "init", "-q"], cwd=cand, env=git_env, check=True)
+        subprocess.run([git_bin, "add", "-A"], cwd=cand, env=git_env, check=True)
+        subprocess.run(
+            [git_bin, "commit", "-q", "-m", "synthetic baseline"],
+            cwd=cand,
+            env=git_env,
+            check=True,
+        )
+    return cand
+
+
+@pytest.fixture(scope="module")
+def synthetic_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.mktemp("synthetic_candidate_template")
+    return _build_synthetic_candidate_workspace(base, with_git=True)
+
+
+def test_synthetic_template_passes_validate_candidate(
+    synthetic_template: Path,
+    tmp_path: Path,
+) -> None:
+    cand = _clone_candidate(synthetic_template, tmp_path)
+    vc_mod.validate_candidate(cand)
+    shutil.rmtree(cand / ".git")
+    vc_mod.validate_candidate(cand)
 
 
 def _compute_lock_entry_sha256(root: Path, rel_path: str, kind: str) -> str:
@@ -224,11 +959,9 @@ def test_baseline_and_shell_entrypoint_ignore_poisoned_candidate_script(
     assert not pycache_dir.exists()
 
 
-def test_classify_scope_path_defaults_fail_closed_and_protects_tool_paths(
-    baseline_template: Path,
-) -> None:
+def test_classify_scope_path_defaults_fail_closed_and_protects_tool_paths() -> None:
     writable, protected, manifest_protected = vc_mod.load_effective_scope(
-        baseline_template,
+        REPO_ROOT,
     )
     assert (
         vc_mod.classify_scope_path(".auto-sync/proposal.json", writable, protected)
