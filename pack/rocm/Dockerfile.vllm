@@ -323,35 +323,6 @@ EOT
         && rm -rf /tmp/*
 EOF
 
-## Install LMCache
-
-RUN --mount=type=bind,from=vllm-build-lmcache,source=/,target=/lmcache,rw <<EOF
-    # LMCache
-
-    # Install
-    uv pip install --no-build-isolation \
-        /lmcache/workspace/*.whl
-
-    # Review
-    uv pip show lmcache
-    ## Fail here on a torch ABI mismatch: lmcache itself only WARNs and falls back to its slow
-    ## torch baseline. RTLD_NOW resolves all symbols without module init, so this needs no GPU.
-    cat <<EOT >/tmp/check_lmcache.py
-import ctypes, glob, os, sysconfig, torch
-platlib = sysconfig.get_paths()["platlib"]
-sos = glob.glob(platlib + "/lmcache/*.so")
-assert sos, "no lmcache extension found under " + platlib
-for so in sos:
-    ctypes.CDLL(so, mode=os.RTLD_NOW)
-print("lmcache resolved against torch " + torch.__version__ + ": " + ", ".join(sos))
-EOT
-    python /tmp/check_lmcache.py
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/*
-EOF
-
 ## Install MoonCake
 
 ARG VLLM_MOONCAKE_VERSION
@@ -389,6 +360,40 @@ sox
 EOT
     uv pip install \
         -r /tmp/requirements.txt
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Install LMCache
+## Runs after Omni: vllm-omni declares opentelemetry-api>=1.45.1 without
+## opentelemetry-sdk, so installing Omni after LMCache upgrades
+## opentelemetry-api alone and breaks opentelemetry.sdk imports for both
+## lmcache server and vllm serve. Installing LMCache last downgrades the
+## OpenTelemetry family together.
+
+RUN --mount=type=bind,from=vllm-build-lmcache,source=/,target=/lmcache,rw <<EOF
+    # LMCache
+
+    # Install
+    uv pip install --no-build-isolation \
+        /lmcache/workspace/*.whl
+
+    # Review
+    uv pip show lmcache
+    ## Fail here on a torch ABI mismatch: lmcache itself only WARNs and falls back to its slow
+    ## torch baseline. RTLD_NOW resolves all symbols without module init, so this needs no GPU.
+    cat <<EOT >/tmp/check_lmcache.py
+import ctypes, glob, os, sysconfig, torch
+platlib = sysconfig.get_paths()["platlib"]
+sos = glob.glob(platlib + "/lmcache/*.so")
+assert sos, "no lmcache extension found under " + platlib
+for so in sos:
+    ctypes.CDLL(so, mode=os.RTLD_NOW)
+print("lmcache resolved against torch " + torch.__version__ + ": " + ", ".join(sos))
+EOT
+    python /tmp/check_lmcache.py
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -454,6 +459,36 @@ EOT
     # petit extras dropped at the Python 3.14 base: petit-kernel 0.0.5 ships
     # only cp310/cp312 wheels with no sdist and no GitHub release assets, so
     # it cannot install at all. Re-add when upstream publishes cp314 wheels.
+
+    # Verify OpenTelemetry api/sdk alignment and runtime imports needed by
+    # vllm tracing and lmcache metrics.
+    cat <<'EOT' >/tmp/check_otel.py
+import importlib.metadata as metadata
+import importlib.util
+
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+    OTLPSpanExporter as OTLPGrpcSpanExporter,
+)
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+    OTLPSpanExporter as OTLPHttpSpanExporter,
+)
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import SpanKind
+
+api_ver = metadata.version("opentelemetry-api")
+sdk_ver = metadata.version("opentelemetry-sdk")
+assert api_ver == sdk_ver, (
+    f"opentelemetry version mismatch: api={api_ver}, sdk={sdk_ver}"
+)
+assert hasattr(SpanKind, "SERVER"), f"unexpected SpanKind: {SpanKind!r}"
+if importlib.util.find_spec("lmcache") is not None:
+    from opentelemetry.exporter.prometheus import PrometheusMetricReader
+
+    assert PrometheusMetricReader is not None
+assert all((OTLPGrpcSpanExporter, OTLPHttpSpanExporter, MeterProvider, TracerProvider))
+EOT
+    python /tmp/check_otel.py
 
     # Cleanup
     rm -rf /var/tmp/* \
