@@ -2,13 +2,15 @@ ARG PYTHON_VERSION=3.12
 ARG CMAKE_MAX_JOBS
 ARG ROCM_VERSION=10.0.0
 ARG ROCM_ARCHS
-ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.0-rocm10-mi30x
-ARG SGLANG_VERSION=1.0.0
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x
+ARG SGLANG_VERSION=1.0.1
 ARG SGLANG_TORCH_VERSION=2.11.0
 ARG SGLANG_TORCH_ROCM_VERSION=${ROCM_VERSION}
 ## Keep in sync with the CUDA pin —— see pack/cuda/Dockerfile.sglang.
-## Always built from source: upstream's ROCm wheels target the -rocm720-mi30x and
-## vllm-openai-rocm images, not this base's AMD stable-wheel torch 2.11.0+rocm10.0.0.
+## SGLang 1.0.1 renamed the ROCm image repository to lmsysorg/sglang-rocm; the
+## rocm10-mi30x flavor stays on AMD's stable-wheel torch 2.11.0+rocm10.0.0, and
+## LMCache is still built from source: upstream's ROCm wheels target the
+## -rocm720-mi30x and vllm-openai-rocm images, not this base.
 ARG SGLANG_LMCACHE_VERSION=0.5.7
 
 FROM ${SGLANG_BASE_IMAGE} AS sglang-build
@@ -176,7 +178,7 @@ RUN <<EOF
     fi
     LC_ROCM_ARCHS="${ROCM_ARCHS}"
     if [[ -z "${LC_ROCM_ARCHS}" ]]; then
-        ## Limit to MI300X (gfx942) for v1.0.0-rocm10-mi30x base image: the ROCm 10 wheel SDK
+        ## Limit to MI300X (gfx942) for v1.0.1-rocm10-mi30x base image: the ROCm 10 wheel SDK
         ## installs only the gfx942 device payload (rocm-sdk-device-gfx942), and upstream
         ## sglang's rocm1000 flavor pins AMDGPU_TARGET=gfx942 only for the same reason.
         LC_ROCM_ARCHS="gfx942"

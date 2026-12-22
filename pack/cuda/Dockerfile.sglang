@@ -1,20 +1,23 @@
 ARG PYTHON_VERSION=3.12
 ARG CMAKE_MAX_JOBS
-ARG CUDA_VERSION=13.0.3
+ARG CUDA_VERSION=13.4.1
 ARG CUDA_ARCHS
-ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.0-cu130
-ARG SGLANG_VERSION=1.0.0
-ARG SGLANG_TORCH_VERSION=2.14.1
+ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.1
+ARG SGLANG_VERSION=1.0.1
+ARG SGLANG_TORCH_VERSION=2.15.0
 ARG SGLANG_TORCH_CUDA_VERSION=${CUDA_VERSION}
 ## Keep >= 0.4.6 and in sync with the ROCm and vLLM pins: SGLang 1.0's
 ## mem_cache/storage/lmcache/lmcache_unified_radix_cache.py imports
 ## `lmcache.integration.sglang.lmcache_mp_metadata` and `unified_lmcache_mp_connector`,
-## both carried by 0.5.7 with the signatures SGLang 1.0.0 calls unchanged, and the
+## both carried by 0.5.7 with the signatures SGLang 1.0.1 calls unchanged, and the
 ## MP wire protocol has no version handshake. The SGLang base ships no lmcache,
 ## so it is always built from source.
 ARG SGLANG_LMCACHE_VERSION=0.5.7
 ARG SGLANG_NVIDIA_HPCX_VERSION=2.24.1_cuda13
-ARG SGLANG_AWS_EFA_VERSION=1.46.0
+## The cu134 base image installs AWS EFA 1.51.0 itself (upstream
+## docker/Dockerfile EFA_INSTALLER_VERSION at v1.0.1); keep the pin in step so
+## this layer does not downgrade the base's /opt/amazon/efa.
+ARG SGLANG_AWS_EFA_VERSION=1.51.0
 
 FROM ${SGLANG_BASE_IMAGE} AS sglang-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -373,7 +376,7 @@ EOT
     # Uninstall
     ## Remove Run:AI Model Streamer to avoid peak memory usage in model loading.
     ## Note: the upstream framework stage still installs runai-model-streamer, so this
-    ## removal stays load-bearing in sglang 1.0's cu130 image.
+    ## removal stays load-bearing in sglang 1.0.1's cu134 image.
     uv pip uninstall \
         runai-model-streamer || true
 
@@ -387,7 +390,7 @@ EOF
 RUN <<EOF
     # CuPy
     # lmcache <= 0.4.5 hardcoded cupy-cuda12x regardless of CUDA major, while the base's
-    # MSCCL++ ships cupy-cuda13x on cu130 (mscclpp[cuda13], installed by the upstream
+    # MSCCL++ ships cupy-cuda13x on cu134 (mscclpp[cuda13], installed by the upstream
     # framework stage); both share the same cupy/ tree, so uninstalling one breaks the
     # other. Purge both, then reinstall only the variant matching the CUDA major we
     # build for, at the version already present in the image. Since 0.4.6 lmcache splits
