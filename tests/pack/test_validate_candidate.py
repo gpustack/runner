@@ -63,6 +63,26 @@ def _ignore_copy(_src: str, names: list[str]) -> set[str]:
     return {name for name in names if name in {"__pycache__", ".DS_Store"}}
 
 
+def _init_git_repo(cand: Path, message: str) -> None:
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test Bot",
+        "GIT_AUTHOR_EMAIL": "bot@gpustack.ai",
+        "GIT_COMMITTER_NAME": "Test Bot",
+        "GIT_COMMITTER_EMAIL": "bot@gpustack.ai",
+    }
+    subprocess.run([git_bin, "init", "-q"], cwd=cand, env=git_env, check=True)
+    subprocess.run([git_bin, "add", "-A"], cwd=cand, env=git_env, check=True)
+    subprocess.run(
+        [git_bin, "commit", "-q", "-m", message],
+        cwd=cand,
+        env=git_env,
+        check=True,
+    )
+
+
 def _build_candidate_workspace(tmp_path: Path, *, with_git: bool = True) -> Path:
     cand = tmp_path / "candidate"
     cand.mkdir()
@@ -82,23 +102,7 @@ def _build_candidate_workspace(tmp_path: Path, *, with_git: bool = True) -> Path
             _copy_fixture_file(str(src), str(dst))
 
     if with_git:
-        git_bin = shutil.which("git")
-        assert git_bin is not None
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test Bot",
-            "GIT_AUTHOR_EMAIL": "bot@gpustack.ai",
-            "GIT_COMMITTER_NAME": "Test Bot",
-            "GIT_COMMITTER_EMAIL": "bot@gpustack.ai",
-        }
-        subprocess.run([git_bin, "init", "-q"], cwd=cand, env=git_env, check=True)
-        subprocess.run([git_bin, "add", "-A"], cwd=cand, env=git_env, check=True)
-        subprocess.run(
-            [git_bin, "commit", "-q", "-m", "baseline"],
-            cwd=cand,
-            env=git_env,
-            check=True,
-        )
+        _init_git_repo(cand, "baseline")
     return cand
 
 
@@ -140,26 +144,7 @@ def _write_text(root: Path, rel: str, content: str) -> None:
     target.write_text(content, encoding="utf-8")
 
 
-def _build_synthetic_candidate_workspace(
-    tmp_path: Path,
-    *,
-    with_git: bool = True,
-) -> Path:
-    """Build a minimal, self-contained candidate workspace for rule behavior tests."""
-    cand = tmp_path / "synthetic_candidate"
-    cand.mkdir()
-
-    # Copy only the packaging helper scripts exercised by validate_candidate.py.
-    for script_rel in (
-        "pack/resolve_dockerfile.sh",
-        "pack/expand_matrix.sh",
-        "pack/promote_support.py",
-    ):
-        src = REPO_ROOT / script_rel
-        dst = cand / script_rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-
+def _write_synthetic_control_files(cand: Path) -> None:
     _write_text(
         cand,
         ".auto-sync/taskpack.yaml",
@@ -325,6 +310,19 @@ def _build_synthetic_candidate_workspace(
         ".auto-sync/proposal.json",
         json.dumps(proposal, indent=2) + "\n",
     )
+
+
+def _write_synthetic_recipes(cand: Path) -> None:
+    # Copy only the packaging helper scripts exercised by validate_candidate.py.
+    for script_rel in (
+        "pack/resolve_dockerfile.sh",
+        "pack/expand_matrix.sh",
+        "pack/promote_support.py",
+    ):
+        src = REPO_ROOT / script_rel
+        dst = cand / script_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
 
     _write_text(
         cand,
@@ -649,6 +647,8 @@ RUN echo synthetic
         ),
     )
 
+
+def _write_synthetic_docs_and_catalog(cand: Path) -> None:
     _write_text(
         cand,
         "README.md",
@@ -815,31 +815,22 @@ RUN echo synthetic
         json.dumps(catalog, indent=2) + "\n",
     )
 
-    if with_git:
-        git_bin = shutil.which("git")
-        assert git_bin is not None
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test Bot",
-            "GIT_AUTHOR_EMAIL": "bot@gpustack.ai",
-            "GIT_COMMITTER_NAME": "Test Bot",
-            "GIT_COMMITTER_EMAIL": "bot@gpustack.ai",
-        }
-        subprocess.run([git_bin, "init", "-q"], cwd=cand, env=git_env, check=True)
-        subprocess.run([git_bin, "add", "-A"], cwd=cand, env=git_env, check=True)
-        subprocess.run(
-            [git_bin, "commit", "-q", "-m", "synthetic baseline"],
-            cwd=cand,
-            env=git_env,
-            check=True,
-        )
+
+def _build_synthetic_candidate_workspace(tmp_path: Path) -> Path:
+    """Build a minimal, self-contained candidate workspace for rule behavior tests."""
+    cand = tmp_path / "synthetic_candidate"
+    cand.mkdir()
+    _write_synthetic_control_files(cand)
+    _write_synthetic_recipes(cand)
+    _write_synthetic_docs_and_catalog(cand)
+    _init_git_repo(cand, "synthetic baseline")
     return cand
 
 
 @pytest.fixture(scope="module")
 def synthetic_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     base = tmp_path_factory.mktemp("synthetic_candidate_template")
-    return _build_synthetic_candidate_workspace(base, with_git=True)
+    return _build_synthetic_candidate_workspace(base)
 
 
 def test_synthetic_template_passes_validate_candidate(
@@ -1998,12 +1989,17 @@ def test_ray_pins_must_be_stable_rejects_prereleases(
     for rel in ("pack/cann/Dockerfile.vllm", "pack/cann/Dockerfile.vllm.openeuler"):
         dockerfile = cand / rel
         text = dockerfile.read_text(encoding="utf-8")
-        assert f"ray[client]{SYNTH_CANN_RAY_SPEC}" in text
-        assert f"ray[default]{SYNTH_CANN_RAY_SPEC}" in text
-        dockerfile.write_text(
-            text.replace("<=2.48.0", "<=2.49.0rc1"),
-            encoding="utf-8",
+        text = _replace_once(
+            text,
+            f"ray[client]{SYNTH_CANN_RAY_SPEC}",
+            "ray[client]>=2.47.1,<=2.49.0rc1",
         )
+        text = _replace_once(
+            text,
+            f"ray[default]{SYNTH_CANN_RAY_SPEC}",
+            "ray[default]>=2.47.1,<=2.49.0rc1",
+        )
+        dockerfile.write_text(text, encoding="utf-8")
     with pytest.raises(
         vc_mod.ValidationError,
         match=r"ray pin '2\.49\.0rc1' must be a stable release",
