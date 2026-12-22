@@ -324,62 +324,6 @@ EOT
         && rm -rf /tmp/*
 EOF
 
-## Install LMCache
-
-ARG VLLM_LMCACHE_VERSION
-ARG VLLM_LMCACHE_ASCEND_VERSION
-## Usage telemetry defaults to on in lmcache; upstream Ascend images ship it off.
-ENV LMCACHE_TRACK_USAGE=false
-
-RUN <<EOF
-    # LMCache
-
-    if [[ "${CANN_ARCHS}" == "310p" || "${CANN_ARCHS}" == "950" ]]; then
-        echo "Skipping LMCache installation for ${CANN_ARCHS}: the LMCache-Ascend pair validates on 910B/A3 only..."
-        exit 0
-    fi
-    if [[ -z "${VLLM_LMCACHE_VERSION}" || -z "${VLLM_LMCACHE_ASCEND_VERSION}" ]]; then
-        echo "LMCache disabled: VLLM_LMCACHE_VERSION/VLLM_LMCACHE_ASCEND_VERSION unset..."
-        exit 0
-    fi
-
-    source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
-    source /usr/local/Ascend/nnal/atb/set_env.sh
-
-    CMAKE_MAX_JOBS="${CMAKE_MAX_JOBS}"
-    if [[ -z "${CMAKE_MAX_JOBS}" ]]; then
-        CMAKE_MAX_JOBS="$(( $(nproc) / 2 ))"
-    fi
-    if (( $(echo "${CMAKE_MAX_JOBS} < 4" | bc -l) )); then
-        CMAKE_MAX_JOBS="4"
-    fi
-    export MAX_JOBS="${CMAKE_MAX_JOBS}"
-    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${CANN_HOME}/ascend-toolkit/latest/$(uname -i)-linux/devlib"
-    if [[ "${CANN_ARCHS}" == "a3" ]]; then
-        export SOC_VERSION="Ascend910_9382"
-    elif [[ "${CANN_ARCHS}" == "310p" ]]; then
-        export SOC_VERSION="Ascend310P3"
-    else
-        export SOC_VERSION="Ascend910B3"
-    fi
-    echo "Building LMCache with the following environment variables:"
-    env
-
-    # Install LMCache
-    NO_CUDA_EXT=1 pip install lmcache==${VLLM_LMCACHE_VERSION}
-
-    # Install LMCache Ascend
-    git -C /tmp clone --recursive --shallow-submodules \
-        --depth 1 --branch v${VLLM_LMCACHE_ASCEND_VERSION} --single-branch \
-        https://github.com/LMCache/LMCache-Ascend.git lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
-    uv pip install --no-build-isolation \
-        /tmp/lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/*
-EOF
-
 ## Install MoonCake
 
 ARG VLLM_MOONCAKE_VERSION
@@ -456,6 +400,67 @@ EOT
         done
         uv pip install --no-deps "opencv-python-headless==${CV2_HEADLESS_VER}"
     fi
+
+    # Cleanup
+    rm -rf /var/tmp/* \
+        && rm -rf /tmp/*
+EOF
+
+## Install LMCache
+## Runs after Omni: vllm-omni declares opentelemetry-api>=1.45.1 without
+## opentelemetry-sdk, so installing Omni after LMCache upgrades
+## opentelemetry-api alone and breaks opentelemetry.sdk imports for both
+## lmcache server and vllm serve. Installing LMCache last downgrades the
+## OpenTelemetry family together.
+
+ARG VLLM_LMCACHE_VERSION
+ARG VLLM_LMCACHE_ASCEND_VERSION
+## Usage telemetry defaults to on in lmcache; upstream Ascend images ship it off.
+ENV LMCACHE_TRACK_USAGE=false
+
+RUN <<EOF
+    # LMCache
+
+    if [[ "${CANN_ARCHS}" == "310p" || "${CANN_ARCHS}" == "950" ]]; then
+        echo "Skipping LMCache installation for ${CANN_ARCHS}: the LMCache-Ascend pair validates on 910B/A3 only..."
+        exit 0
+    fi
+    if [[ -z "${VLLM_LMCACHE_VERSION}" || -z "${VLLM_LMCACHE_ASCEND_VERSION}" ]]; then
+        echo "LMCache disabled: VLLM_LMCACHE_VERSION/VLLM_LMCACHE_ASCEND_VERSION unset..."
+        exit 0
+    fi
+
+    source /usr/local/Ascend/ascend-toolkit/set_env.sh && \
+    source /usr/local/Ascend/nnal/atb/set_env.sh
+
+    CMAKE_MAX_JOBS="${CMAKE_MAX_JOBS}"
+    if [[ -z "${CMAKE_MAX_JOBS}" ]]; then
+        CMAKE_MAX_JOBS="$(( $(nproc) / 2 ))"
+    fi
+    if (( $(echo "${CMAKE_MAX_JOBS} < 4" | bc -l) )); then
+        CMAKE_MAX_JOBS="4"
+    fi
+    export MAX_JOBS="${CMAKE_MAX_JOBS}"
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${CANN_HOME}/ascend-toolkit/latest/$(uname -i)-linux/devlib"
+    if [[ "${CANN_ARCHS}" == "a3" ]]; then
+        export SOC_VERSION="Ascend910_9382"
+    elif [[ "${CANN_ARCHS}" == "310p" ]]; then
+        export SOC_VERSION="Ascend310P3"
+    else
+        export SOC_VERSION="Ascend910B3"
+    fi
+    echo "Building LMCache with the following environment variables:"
+    env
+
+    # Install LMCache
+    NO_CUDA_EXT=1 pip install lmcache==${VLLM_LMCACHE_VERSION}
+
+    # Install LMCache Ascend
+    git -C /tmp clone --recursive --shallow-submodules \
+        --depth 1 --branch v${VLLM_LMCACHE_ASCEND_VERSION} --single-branch \
+        https://github.com/LMCache/LMCache-Ascend.git lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
+    uv pip install --no-build-isolation \
+        /tmp/lmcache-ascend-${VLLM_LMCACHE_ASCEND_VERSION}
 
     # Cleanup
     rm -rf /var/tmp/* \
@@ -553,6 +558,36 @@ if __name__ == "__main__":
     assert proc.exitcode == 0, f"spawn child failed with exitcode {proc.exitcode}"
 EOT
     python3 /tmp/check_cv2.py
+
+    # Verify OpenTelemetry api/sdk alignment and runtime imports needed by
+    # vllm tracing and lmcache metrics.
+    cat <<'EOT' >/tmp/check_otel.py
+import importlib.metadata as metadata
+import importlib.util
+
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+    OTLPSpanExporter as OTLPGrpcSpanExporter,
+)
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+    OTLPSpanExporter as OTLPHttpSpanExporter,
+)
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import SpanKind
+
+api_ver = metadata.version("opentelemetry-api")
+sdk_ver = metadata.version("opentelemetry-sdk")
+assert api_ver == sdk_ver, (
+    f"opentelemetry version mismatch: api={api_ver}, sdk={sdk_ver}"
+)
+assert hasattr(SpanKind, "SERVER"), f"unexpected SpanKind: {SpanKind!r}"
+if importlib.util.find_spec("lmcache") is not None:
+    from opentelemetry.exporter.prometheus import PrometheusMetricReader
+
+    assert PrometheusMetricReader is not None
+assert all((OTLPGrpcSpanExporter, OTLPHttpSpanExporter, MeterProvider, TracerProvider))
+EOT
+    python3 /tmp/check_otel.py
 
     # Cleanup
     rm -rf /var/tmp/* \

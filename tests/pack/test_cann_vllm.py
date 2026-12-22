@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from _recipe_helpers import extract_run_heredoc, install_fake_otel
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = REPO_ROOT / "pack"
 
@@ -21,11 +23,6 @@ RECIPES = (
     PACK_DIR / "cann/Dockerfile.vllm.openeuler",
     PACK_DIR / "cann/Dockerfile.vllm",
 )
-
-
-def _extract_run_heredoc(dockerfile_path: Path, anchor: str) -> str:
-    text = dockerfile_path.read_text(encoding="utf-8")
-    return text.split(anchor, 1)[1].split("<<EOF\n", 1)[1].split("\nEOF", 1)[0]
 
 
 def _make_fake_uv(bin_dir: Path) -> Path:
@@ -76,6 +73,11 @@ if cmd == "uninstall":
 if cmd == "install":
     if any(arg.endswith(".whl") for arg in rest):
         state["vllm-omni"] = "0.34.0"
+        # Mirror vllm-omni requirements/common.txt: opentelemetry-api>=1.45.1
+        # without constraining opentelemetry-sdk.
+        otel_api = state.get("opentelemetry-api")
+        if otel_api is not None and tuple(int(p) for p in otel_api.split(".")) < (1, 45, 1):
+            state["opentelemetry-api"] = "1.46.2"
         if os.environ.get("FAKE_OMNI_PULLS_GUI_OPENCV", "1") == "1":
             state["opencv-python"] = "4.11.0.86"
             cv2_dir = gui_platlib / "cv2"
@@ -87,6 +89,8 @@ if cmd == "install":
             contrib_libs_dir = gui_platlib / "opencv_contrib_python.libs"
             contrib_libs_dir.mkdir(parents=True, exist_ok=True)
             (contrib_libs_dir / "libQt5Gui.so").write_text("qt5", encoding="utf-8")
+    elif rest and Path(rest[-1]).is_dir() and "lmcache-ascend" in Path(rest[-1]).name:
+        state["lmcache-ascend"] = "0.5.9"
     else:
         for arg in rest:
             if arg.startswith("opencv-python-headless=="):
@@ -152,6 +156,15 @@ args = sys.argv[1:]
 with log_file.open("a", encoding="utf-8") as fp:
     fp.write(json.dumps(args) + "\\n")
 env_file.write_text(json.dumps(dict(os.environ), sort_keys=True), encoding="utf-8")
+state_path = os.environ.get("FAKE_UV_STATE")
+if state_path and any(arg.startswith("lmcache==") for arg in args):
+    state_file = Path(state_path)
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    state["lmcache"] = next(arg.split("==", 1)[1] for arg in args if arg.startswith("lmcache=="))
+    # Mirror lmcache==0.5.9 requirements/common.txt downgrading the OpenTelemetry family together.
+    state["opentelemetry-api"] = "1.40.0"
+    state["opentelemetry-sdk"] = "1.40.0"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
 raise SystemExit(0)
 """,
         encoding="utf-8",
@@ -287,7 +300,7 @@ def _run_lmcache_stage(
     git_log = case_dir / "git_log.jsonl"
     uv_log = case_dir / "uv_log.jsonl"
     script = _rewrite_lmcache_sandbox_paths(
-        _extract_run_heredoc(dockerfile_path, "## Install LMCache"),
+        extract_run_heredoc(dockerfile_path, "## Install LMCache"),
         case_dir,
     )
     res = subprocess.run(  # noqa: S603
@@ -375,7 +388,7 @@ def test_install_omni_deduplicates_gui_opencv_to_base_headless(tmp_path):
         (platlib / "cv2" / "stale.txt").write_text("stale", encoding="utf-8")
 
         script = _rewrite_sandbox_paths(
-            _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
+            extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
             case_dir,
         )
         (case_dir / "omni_workspace" / "vllm_omni-0.34.0-py3-none-any.whl").write_text(
@@ -448,7 +461,7 @@ def test_install_omni_opencv_dedup_edge_cases(tmp_path):
         state_file.write_text(json.dumps({}), encoding="utf-8")
 
         script = _rewrite_sandbox_paths(
-            _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
+            extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
             missing_dir,
         )
         (
@@ -503,7 +516,7 @@ def test_install_omni_opencv_dedup_edge_cases(tmp_path):
             encoding="utf-8",
         )
         noop_script = _rewrite_sandbox_paths(
-            _extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
+            extract_run_heredoc(dockerfile_path, "from=vllm-build-omni"),
             noop_dir,
         )
         (noop_dir / "omni_workspace" / "vllm_omni-0.34.0-py3-none-any.whl").write_text(
@@ -548,12 +561,13 @@ def test_dependencies_stage_enforces_headless_opencv_and_spawn_gate(tmp_path):
             "from typing import Any\n",
             encoding="utf-8",
         )
+        install_fake_otel(site_dir)
         bin_dir.mkdir(parents=True, exist_ok=True)
         _make_fake_uv(bin_dir)
         _make_fake_python3(bin_dir)
 
         script = _rewrite_sandbox_paths(
-            _extract_run_heredoc(dockerfile_path, "## Dependencies"),
+            extract_run_heredoc(dockerfile_path, "## Dependencies"),
             case_dir,
         )
         state_file = case_dir / "uv_state.json"
@@ -753,3 +767,200 @@ def test_install_lmcache_installs_pair_on_supported_archs(tmp_path):
                 uv_calls[0][-1]
                 == (case_dir / "tmp" / "lmcache-ascend-0.5.9").as_posix()
             )
+
+
+def test_install_omni_and_lmcache_order_keeps_opentelemetry_aligned(tmp_path):
+    """Run the vllm stage's Omni and LMCache heredocs in Dockerfile order."""
+    for dockerfile_path in RECIPES:
+        case_dir = tmp_path / dockerfile_path.name
+        bin_dir = case_dir / "bin"
+        platlib = case_dir / "platlib"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        platlib.mkdir(parents=True, exist_ok=True)
+        _make_fake_uv(bin_dir)
+        _make_fake_pip(bin_dir)
+        _make_fake_git(bin_dir)
+        _make_fake_uname(bin_dir)
+        _make_fake_python3(bin_dir)
+
+        state_file = case_dir / "uv_state.json"
+        state_file.write_text(
+            json.dumps(
+                {
+                    "opencv-python-headless": "5.1.0.95",
+                    "opentelemetry-api": "1.45.3",
+                    "opentelemetry-sdk": "1.45.3",
+                },
+            ),
+            encoding="utf-8",
+        )
+        (platlib / "cv2").mkdir(parents=True, exist_ok=True)
+
+        text = dockerfile_path.read_text(encoding="utf-8")
+        vllm_stage = text.split("FROM vllm-build AS vllm\n", 1)[1]
+        ordered_anchors = sorted(
+            ("## Install Omni", "## Install LMCache"),
+            key=lambda anchor: vllm_stage.index(anchor),
+        )
+
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "CANN_HOME": (case_dir / "Ascend").as_posix(),
+            "CANN_ARCHS": "910b",
+            "VLLM_OMNI_COMMIT": "06a28821",
+            "TARGETARCH": "arm64",
+            "VLLM_LMCACHE_VERSION": "0.5.9",
+            "VLLM_LMCACHE_ASCEND_VERSION": "0.5.9",
+            "CMAKE_MAX_JOBS": "8",
+            "FAKE_UV_STATE": str(state_file),
+            "FAKE_UV_LOG": str(case_dir / "uv_log.jsonl"),
+            "FAKE_PLATLIB": str(platlib),
+            "FAKE_OMNI_PULLS_GUI_OPENCV": "0",
+            "FAKE_PIP_LOG": str(case_dir / "pip_log.jsonl"),
+            "FAKE_PIP_ENV": str(case_dir / "pip_env.json"),
+            "FAKE_GIT_LOG": str(case_dir / "git_log.jsonl"),
+        }
+
+        for anchor in ordered_anchors:
+            raw_script = extract_run_heredoc(dockerfile_path, anchor)
+            if anchor == "## Install Omni":
+                script = _rewrite_sandbox_paths(raw_script, case_dir)
+                (
+                    case_dir / "omni_workspace" / "vllm_omni-0.34.0-py3-none-any.whl"
+                ).write_text("wheel", encoding="utf-8")
+            else:
+                script = _rewrite_lmcache_sandbox_paths(raw_script, case_dir)
+            res = subprocess.run(  # noqa: S603
+                ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert res.returncode == 0, (
+                f"{dockerfile_path} {anchor} failed: {res.stdout}\n{res.stderr}"
+            )
+
+        final_state = json.loads(state_file.read_text(encoding="utf-8"))
+        assert (
+            final_state["opentelemetry-api"]
+            == final_state["opentelemetry-sdk"]
+            == "1.40.0"
+        ), (
+            f"{dockerfile_path} left OpenTelemetry mismatched after "
+            f"{ordered_anchors}: {final_state}"
+        )
+
+
+def test_dependencies_stage_enforces_opentelemetry_gate(tmp_path):
+    for dockerfile_path in RECIPES:
+        case_dir = tmp_path / dockerfile_path.name
+        bin_dir = case_dir / "bin"
+        site_dir = case_dir / "site"
+        cv2_dir = site_dir / "cv2"
+        cv2_dir.mkdir(parents=True, exist_ok=True)
+        (cv2_dir / "__init__.py").write_text("OK = True\n", encoding="utf-8")
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        _make_fake_uv(bin_dir)
+        _make_fake_python3(bin_dir)
+
+        script = _rewrite_sandbox_paths(
+            extract_run_heredoc(dockerfile_path, "## Dependencies"),
+            case_dir,
+        )
+        state_file = case_dir / "uv_state.json"
+        state_file.write_text(
+            json.dumps({"opencv-python-headless": "5.1.0.95"}),
+            encoding="utf-8",
+        )
+        base_env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "PYTHONPATH": str(site_dir),
+            "FAKE_UV_STATE": str(state_file),
+            "FAKE_UV_LOG": str(case_dir / "uv_log.jsonl"),
+            "FAKE_PLATLIB": str(site_dir),
+        }
+
+        # Negative 1: opentelemetry-api != opentelemetry-sdk must fail.
+        install_fake_otel(site_dir, api_version="1.46.2", sdk_version="1.40.0")
+        mismatch_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert mismatch_res.returncode != 0, (
+            f"{dockerfile_path} must reject opentelemetry version mismatch"
+        )
+        assert "opentelemetry version mismatch" in mismatch_res.stderr
+
+        # Negative 2: broken MeterProvider import must fail.
+        install_fake_otel(site_dir, broken_metrics=True)
+        metrics_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert metrics_res.returncode != 0
+        assert "_MetricsHistogramAdvisory" in metrics_res.stderr
+
+        # Negative 3: broken TracerProvider import must fail.
+        install_fake_otel(site_dir, broken_trace=True)
+        trace_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert trace_res.returncode != 0
+        assert "_ExtendedAttributes" in trace_res.stderr
+
+        # Negative 4: lmcache installed without Prometheus exporter must fail.
+        install_fake_otel(site_dir, with_prometheus=False, with_lmcache=True)
+        prom_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert prom_res.returncode != 0
+        assert "prometheus" in prom_res.stderr
+
+        # Positive 1: aligned stack with lmcache and Prometheus exporter passes.
+        install_fake_otel(site_dir, with_prometheus=True, with_lmcache=True)
+        ok_lmcache_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok_lmcache_res.returncode == 0, (
+            ok_lmcache_res.stdout + ok_lmcache_res.stderr
+        )
+
+        # Positive 2: aligned stack without lmcache passes even without Prometheus exporter.
+        install_fake_otel(
+            site_dir,
+            api_version="1.45.3",
+            sdk_version="1.45.3",
+            with_prometheus=False,
+            with_lmcache=False,
+        )
+        ok_no_lmcache_res = subprocess.run(  # noqa: S603
+            ["bash", "-eo", "pipefail", "-c", script],  # noqa: S607
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok_no_lmcache_res.returncode == 0, (
+            ok_no_lmcache_res.stdout + ok_no_lmcache_res.stderr
+        )
