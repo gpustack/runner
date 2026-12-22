@@ -19,12 +19,17 @@ rules:
   # Ascend CANN
   #
 
-  ## Ascend CANN 9.3.0, vLLM 0.34.0 via vllm-ascend v0.34.0rc1 (aligned
-  ## with upstream vLLM v0.34.0).
-  ## LMCache enabled on 910B/A3: the same-number pair LMCache 0.5.9 +
-  ## LMCache-Ascend 0.5.9 (measured with vLLM-Ascend v0.34.0rc1; the
-  ## plugin's LMCACHE_UPSTREAM_TAG anchor is stale); the upstream pair
-  ## validates 910B/A3 only, so 950 and 310p stay disabled.
+  ## Ascend CANN 9.3.0, vLLM 0.35.0 via vllm-ascend v0.35.0rc1 (aligned
+  ## with upstream vLLM v0.35.0; CANN 9.3.0_20261203200000, PyTorch 2.13.0 /
+  ## torch_npu 2.13.0.post1+dev20261216, mooncake-npu 0.3.14.post1, ray
+  ## >= 2.47.1, <= 2.48.0 per the plugin release notes and requirements-dev.txt).
+  ## LMCache disabled on every variant: vLLM 0.35.0's requirements/kv_connectors.txt
+  ## pins lmcache == 0.5.7.post1, while the newest LMCache-Ascend releases
+  ## (stable 0.5.9, prerelease 0.6.0rc1) still anchor the stale
+  ## LMCACHE_UPSTREAM_TAG v0.5.6 and declare support for vLLM 0.23-0.30 only,
+  ## so the 0.5.9/0.5.9 pair measured with vLLM-Ascend v0.34.0rc1 cannot carry
+  ## over; re-enable only when an LMCache-Ascend release supports the vLLM
+  ## 0.35 KV connector.
   ##
   ## Ascend CANN 9.3.0, using CANN Kernel for 950 (A5) on openEuler 24.03.
   ## (CANN_ARCHS follows the CANN variant name "950", while the vLLM Ascend
@@ -39,8 +44,8 @@ rules:
       - "CANN_VERSION=9.3.0"
       - "CANN_ARCHS=950"
       - "PYTHON_VERSION=3.12"
-      - "VLLM_VERSION=0.34.0"
-      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a5-openeuler"
+      - "VLLM_VERSION=0.35.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1-a5-openeuler"
       - "VLLM_LMCACHE_VERSION="
       - "VLLM_LMCACHE_ASCEND_VERSION="
   ## Ascend CANN 9.3.0, using CANN Kernel for A3.
@@ -52,10 +57,10 @@ rules:
       - "CANN_VERSION=9.3.0"
       - "CANN_ARCHS=a3"
       - "PYTHON_VERSION=3.12"
-      - "VLLM_VERSION=0.34.0"
-      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-a3"
-      - "VLLM_LMCACHE_VERSION=0.5.9"
-      - "VLLM_LMCACHE_ASCEND_VERSION=0.5.9"
+      - "VLLM_VERSION=0.35.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1-a3"
+      - "VLLM_LMCACHE_VERSION="
+      - "VLLM_LMCACHE_ASCEND_VERSION="
   ## Ascend CANN 9.3.0, using CANN Kernel for 910B.
   ##
   - backend: "cann"
@@ -65,10 +70,10 @@ rules:
       - "CANN_VERSION=9.3.0"
       - "CANN_ARCHS=910b"
       - "PYTHON_VERSION=3.12"
-      - "VLLM_VERSION=0.34.0"
-      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1"
-      - "VLLM_LMCACHE_VERSION=0.5.9"
-      - "VLLM_LMCACHE_ASCEND_VERSION=0.5.9"
+      - "VLLM_VERSION=0.35.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1"
+      - "VLLM_LMCACHE_VERSION="
+      - "VLLM_LMCACHE_ASCEND_VERSION="
   ## Ascend CANN 9.3.0, using CANN Kernel for 310P.
   ##
   - backend: "cann"
@@ -78,36 +83,39 @@ rules:
       - "CANN_VERSION=9.3.0"
       - "CANN_ARCHS=310p"
       - "PYTHON_VERSION=3.12"
-      - "VLLM_VERSION=0.34.0"
-      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1-310p"
+      - "VLLM_VERSION=0.35.0"
+      - "CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1-310p"
       - "VLLM_LMCACHE_VERSION="
       - "VLLM_LMCACHE_ASCEND_VERSION="
-  ## Ascend CANN 9.1.0, SGLang 1.0.0 for A3.
+  ## Ascend CANN 9.2.0, SGLang 1.0.1 for A3.
+  ## (SGLang 1.0.1 moved the NPU images to lmsysorg/sglang-npu — the v1.0.0
+  ##  lmsysorg/sglang NPU image line continues there — and to CANN 9.2.0, with
+  ##  torch 2.13.0 / torch-npu 2.13.0, published multi-arch amd64+arm64)
   ## (no sglang upstream image for 310p variant)
-  ## (910b retired: upstream publishes no 0.5.22 910b image, only 950/a3 on
-  ##  cann9.1.0; re-add when an upstream 910b image returns)
+  ## (910b retired: upstream publishes no 1.x 910b image, only 950/a3;
+  ##  re-add when an upstream 910b image returns)
   ##
   - backend: "cann"
     services:
       - "sglang"
     args:
-      - "CANN_VERSION=9.1.0"
+      - "CANN_VERSION=9.2.0"
       - "CANN_ARCHS=a3"
       - "PYTHON_VERSION=3.12"
-      - "SGLANG_VERSION=1.0.0"
-      - "SGLANG_BASE_IMAGE=quay.io/ascend/sglang:v1.0.0-cann9.1.0-a3"
-  ## Ascend CANN 9.1.0, SGLang 1.0.0 for 950 (A5).
-  ## (upstream publishes v1.0.0-cann9.1.0-950 alongside the a3 image)
+      - "SGLANG_VERSION=1.0.1"
+      - "SGLANG_BASE_IMAGE=lmsysorg/sglang-npu:v1.0.1-cann9.2.0-a3"
+  ## Ascend CANN 9.2.0, SGLang 1.0.1 for 950 (A5).
+  ## (upstream publishes v1.0.1-cann9.2.0-950 alongside the a3 image)
   ##
   - backend: "cann"
     services:
       - "sglang"
     args:
-      - "CANN_VERSION=9.1.0"
+      - "CANN_VERSION=9.2.0"
       - "CANN_ARCHS=950"
       - "PYTHON_VERSION=3.12"
-      - "SGLANG_VERSION=1.0.0"
-      - "SGLANG_BASE_IMAGE=quay.io/ascend/sglang:v1.0.0-cann9.1.0-950"
+      - "SGLANG_VERSION=1.0.1"
+      - "SGLANG_BASE_IMAGE=lmsysorg/sglang-npu:v1.0.1-cann9.2.0-950"
 
   ## MindIE 2.3.0 retains the published CANN 8.5.0 variants.
   - backend: "cann"
@@ -155,10 +163,12 @@ rules:
   ## no longer published (vllm-project/vllm#61939). Re-add this rule when
   ## upstream ships rocm72 images for a supported release again.
   ##
-  ## AMD ROCm 10.0.0 - SGLang 1.0.0 (rocm10-mi30x)
-  ## SGLang 1.0.0 publishes only a rocm10-mi30x image; the -rocm720 tags stop
-  ## at 0.5.23. Re-add a 7.2 rule when upstream ships a rocm720 image for a
-  ## supported release again.
+  ## AMD ROCm 10.0.0 - SGLang 1.0.1 (rocm10-mi30x)
+  ## SGLang 1.0.1 publishes only a rocm10-mi30x image (the ROCm images moved
+  ## to the lmsysorg/sglang-rocm repository; AMD stable-wheel torch
+  ## 2.11.0+rocm10.0.0 is unchanged); the -rocm720 tags stop at 0.5.23.
+  ## Re-add a 7.2 rule when upstream ships a rocm720 image for a supported
+  ## release again.
   ##
   - backend: "rocm"
     services:
@@ -167,8 +177,8 @@ rules:
       - "linux/amd64"
     args:
       - "ROCM_VERSION=10.0.0"
-      - "SGLANG_VERSION=1.0.0"
-      - "SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.0-rocm10-mi30x"
+      - "SGLANG_VERSION=1.0.1"
+      - "SGLANG_BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x"
 
   #
   # NVIDIA CUDA
@@ -183,16 +193,18 @@ rules:
       - "CUDA_VERSION=13.2.1"
       - "VLLM_VERSION=0.35.0"
       - "VLLM_BASE_IMAGE=vllm/vllm-openai:v0.35.0"
-  ## NVIDIA CUDA 13.0.3 - SGLang 1.0.0
-  ## (upstream publishes no cu129 image, so only the cu130 rule remains)
+  ## NVIDIA CUDA 13.4.1 - SGLang 1.0.1
+  ## (SGLang 1.0.1's image moved to CUDA 13.4 / torch 2.15.0 and upstream
+  ##  dropped the CUDA 13.0 builds, so the cu130 line stops at sglang 1.0.0;
+  ##  upstream publishes no cu129 image either)
   ##
   - backend: "cuda"
     services:
       - "sglang"
     args:
-      - "CUDA_VERSION=13.0.3"
-      - "SGLANG_VERSION=1.0.0"
-      - "SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.0-cu130"
+      - "CUDA_VERSION=13.4.1"
+      - "SGLANG_VERSION=1.0.1"
+      - "SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.1"
   ## NVIDIA CUDA 12.9.1 (retired at vLLM 0.33.0)
   ## vLLM 0.33.0 ships CUDA 13.0-only wheels and images; the cu129 wheels and
   ## the -cu129 / -cu129-ubuntu2404 tags are no longer published

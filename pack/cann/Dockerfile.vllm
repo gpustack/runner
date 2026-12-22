@@ -2,18 +2,19 @@ ARG PYTHON_VERSION=3.12
 ARG CMAKE_MAX_JOBS
 ARG CANN_VERSION=9.3.0
 ARG CANN_ARCHS=910b
-ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.34.0rc1
-ARG VLLM_VERSION=0.34.0
-ARG VLLM_TORCH_VERSION=2.10.0
-## LMCache enabled for the vLLM 0.34 line: the same-number pair LMCache
-## 0.5.9 + LMCache-Ascend 0.5.9 is measured with vLLM-Ascend v0.34.0rc1
-## (gpustack/gpustack#7344), and vLLM v0.34.0's requirements/kv_connectors.txt
-## accepts lmcache >= 0.5.6. Ignore LMCACHE_UPSTREAM_TAG here: the plugin's
-## anchor constant is stale (its code imports lmcache.v1.common.logging,
-## which only exists since lmcache v0.5.9). The upstream pair validates on
-## 910B/A3 only; the install stage below skips 950 and 310p until that changes.
-ARG VLLM_LMCACHE_VERSION=0.5.9
-ARG VLLM_LMCACHE_ASCEND_VERSION=0.5.9
+ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1
+ARG VLLM_VERSION=0.35.0
+ARG VLLM_TORCH_VERSION=2.13.0
+## LMCache disabled for the vLLM 0.35 line: vLLM v0.35.0's
+## requirements/kv_connectors.txt pins lmcache == 0.5.7.post1, while the newest
+## LMCache-Ascend releases (stable 0.5.9, prerelease 0.6.0rc1) still anchor the
+## stale LMCACHE_UPSTREAM_TAG v0.5.6 and declare support for vLLM 0.23-0.30 only
+## (their code needs lmcache >= 0.5.9 for lmcache.v1.common.logging), so the
+## 0.5.9/0.5.9 pair measured with vLLM-Ascend v0.34.0rc1 on 910B/A3 cannot
+## satisfy the 0.35 pin. Keep both empty until an LMCache-Ascend release
+## supports the vLLM 0.35 KV connector.
+ARG VLLM_LMCACHE_VERSION=
+ARG VLLM_LMCACHE_ASCEND_VERSION=
 ARG VLLM_MOONCAKE_VERSION=0.3.14.post1
 ARG VLLM_ROUTER_VERSION=0.1.17
 ## CANN 9.3.0 HIXL channel ids must survive a PD peer process restart, so
@@ -24,9 +25,13 @@ ARG VLLM_ROUTER_VERSION=0.1.17
 ## datadist needs, WipeTlsKey above all. The symbol-pairing gate in the
 ## install stage below fails the build if the pairing drifts again.
 ARG VLLM_HIXL_COMMIT=cf8617188bbcc48e5eeca27572ea27bb80622da4
-## vLLM Omni v0.34.0 (commit 06a28821) is rebased onto vLLM 0.34.0 and includes
-## the Ascend A5 (950) platform initialization cycle fix (#10822).
-ARG VLLM_OMNI_COMMIT=06a28821a7f72bdb436c3df656b10f67fded0846
+## vLLM Omni v0.35.0rc1 (commit 3c25397f) is the release aligned with vLLM
+## 0.35.0 - the same pin as the CUDA/ROCm vLLM recipes on the 0.35.0 line -
+## and keeps the Ascend NPU patch path (vllm_omni/patch.py still carries
+## _patch_ascend_ngram and the platforms/npu/worker/npu_omni_model_runner.py
+## bindings that carry the A5 (950) platform initialization cycle fix from
+## #10822).
+ARG VLLM_OMNI_COMMIT=3c25397fae0dad53c8c6fbadc8b569dfaf830af4
 
 FROM ${CANN_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
