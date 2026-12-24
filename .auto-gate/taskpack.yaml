@@ -1,0 +1,149 @@
+apiVersion: loopwright.dev/v1alpha1
+kind: Taskpack
+metadata:
+  name: auto-gate
+spec:
+  goal:
+    candidate: Diagnose a failed Pack workflow run for GPUStack Runner, fix only the failing backend/target Dockerfile, patches, matrix, or support docs within writable scope, and pass all static repair checks.
+    noChange: Confirm no Pack repair action is required and settle cleanly as no_change.
+  execution:
+    mode: strict
+    digests:
+      pinDigests: true
+      lockfile: .auto-gate/digests.lock.json
+  sandbox:
+    preferredBackends:
+      - linux-bwrap
+      - macos-seatbelt
+    networkMode: none
+  scope:
+    writable:
+      - pack/matrix.yaml
+      - pack/cuda/**
+      - pack/rocm/**
+      - pack/cann/**
+      - docs/support-records.md
+      - docs/supported-runners.md
+      - README.md
+    protected:
+      - .claude/**
+      - AGENTS.md
+      - .auto-sync/**
+      - pack/cuda/Dockerfile.voxbox
+      - pack/cann/Dockerfile.mindie
+      - pack/cann/mindie-atb-models_2.3.0_linux-amd64_py3.11_torch2.1.0-abi0.tar.gz
+      - pack/cann/mindie-atb-models_2.3.0_linux-arm64_py3.11_torch2.1.0-abi0.tar.gz
+      - pack/cann/patches/hixl/**
+      - pack/cann/patches/mindie.zip
+  instructions:
+    - .auto-gate/instructions.md
+  upstreams: []
+  verification:
+    localChecks:
+      - id: repair-scope-guard
+        implementation: scope.v1
+      - id: repair-static-checks
+        implementation: command.v1
+        parameters:
+          script: .auto-gate/checks/validate_repair.sh
+          timeoutSeconds: 180
+          allowReadOnlyGitHubToken: false
+          env:
+            - PYTHON_BIN
+    externalGates: []
+  mcp:
+    servers:
+      - id: github
+        transport: stdio
+        command: github-mcp-server
+        args:
+          - stdio
+          - --read-only
+          - --toolsets
+          - repos,pull_requests,issues
+        envFrom:
+          GITHUB_PERSONAL_ACCESS_TOKEN: GITHUB_TOKEN
+        readOnly: true
+        timeoutSeconds: 60
+      - id: deepwiki
+        transport: http
+        url: https://mcp.deepwiki.com/mcp
+        readOnly: true
+        timeoutSeconds: 60
+  limits:
+    wallTimeSeconds: 5400
+    totalTokens: 20000000
+    maxOutputTokens: 65536
+    maxModelCalls: 192
+    maxAttempts: 5
+    toolTimeoutSeconds: 300
+    commandTimeoutSeconds: 300
+  publication:
+    mode: pull_request
+    targetBranch: main
+    headBranchPrefix: loopwright/repair/
+    titleTemplate: "fix(pack): repair failing runner image build"
+  baselineAlignment:
+    policy: extract-context
+  memory:
+    directory: .auto-gate/memory
+    apply: inline-with-candidate
+    onNoModelBudget: deterministic-observations-only
+  triggers:
+    schedule: false
+    workflowDispatch: true
+    releasePublished: false
+    commentCommands:
+      - retry
+      - revise
+      - status
+    commentPrefixes:
+      - /auto-gate
+    events:
+      - on: pull_request.merged
+        where:
+          baseBranches:
+            - main
+          headBranchPrefixes:
+            - auto-sync/
+            - loopwright/repair/
+          paths:
+            - pack/matrix.yaml
+            - pack/cuda/**
+            - pack/rocm/**
+            - pack/cann/**
+      - on: workflow_run.completed
+        where:
+          workflowPaths:
+            - .github/workflows/pack.yml
+          events:
+            - workflow_dispatch
+          conclusions:
+            - failure
+            - timed_out
+          branches:
+            - main
+  outputs:
+    slices:
+      kind: script
+      script: .auto-gate/scripts/extract_pack_slices.py
+      timeoutSeconds: 30
+  repairChain:
+    enabled: true
+    maxRepairIterations: 3
+    maxRepairPrsPer24h: 6
+    branchPrefix: loopwright/repair/
+    requireDisplayTitleChain: true
+    emitBreakoutArtifact: true
+  models:
+    - provider: zai-coding-cn
+      id: glm-5.3
+      thinking: low
+      samplingParams:
+        temperature: 0.3
+        top_p: 0.9
+      apiKeyEnv: LOOPWRIGHT_PROVIDER_TOKEN
+  output:
+    formats:
+      - json
+      - github-step-summary

@@ -1,0 +1,277 @@
+name: Auto Gate
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+  workflow_run:
+    workflows:
+      - Pack
+    types: [completed]
+    branches:
+      - main
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      runner_profile:
+        description: 'Runner profile, which profile to use for the repair runner.'
+        required: false
+        type: choice
+        default: 'normal'
+        options:
+          - normal
+          - 4x
+          - 8x
+      dry-run:
+        description: 'Dry run, compile and validate the auto-gate taskpack without invoking the model delegate or publishing a PR.'
+        required: false
+        type: boolean
+        default: false
+      force:
+        description: 'Force repair execution during manual dispatch.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-pack:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'auto-sync/') ||
+       startsWith(github.event.pull_request.head.ref, 'loopwright/repair/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: ${{ github.repository }}-auto-gate-dispatch-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout merged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install slice extractor dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml
+          /usr/bin/python3 -c 'import yaml'
+      - name: Dispatch Pack handoffs
+        id: handoff
+        uses: gpustack/loopwright@main
+        with:
+          suite-path: .auto-gate/suite.yaml
+          resolve-suite-only: 'true'
+          allow-privileged-execution: 'false'
+          allow-workflow-writes: 'false'
+          event-name: ${{ github.event_name }}
+          event-path: ${{ github.event_path }}
+          base-revision: ${{ github.event.pull_request.merge_commit_sha }}
+          run-root: ${{ runner.temp }}/loopwright-auto-gate-dispatch
+          run-id: auto-gate-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+          storage-profile: actions-basic
+          github-app-id: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_ID || vars.CI_GPUSTACK_LOOPWRIGHT_APP_ID }}
+          github-app-private-key: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY }}
+          output: json,github-step-summary
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  repair-pack:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'workflow_dispatch' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(github.event.workflow_run.display_title, 'loopwright_chain:') &&
+       (github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'timed_out' ||
+        github.event.workflow_run.conclusion == 'success')) ||
+      (github.event_name == 'issue_comment' &&
+       github.event.action == 'created' &&
+       github.event.issue.pull_request &&
+       github.event.issue.state == 'open' &&
+       github.event.comment.user.type != 'Bot' &&
+       startsWith(github.event.comment.body, '/auto-gate') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ${{ inputs.runner_profile && inputs.runner_profile != 'normal' && format('ubuntu-24.04-{0}', inputs.runner_profile) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 100
+    concurrency:
+      group: ${{ github.repository }}-auto-gate-repair
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify main ref
+        id: main_ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "Refusing workflow_dispatch from '${DISPATCH_REF}'; dispatch Auto Gate from refs/heads/${DEFAULT_BRANCH}." >&2
+            exit 1
+          fi
+          MAIN_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          echo "sha=${MAIN_SHA}" >> "${GITHUB_OUTPUT}"
+      - name: Fetch PR head
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          EXPECTED_MAIN_SHA: ${{ steps.main_ref.outputs.sha }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid pull request number '${PR_NUMBER}' in issue_comment payload." >&2
+            exit 1
+          fi
+          if [[ -n "${GH_TOKEN}" ]]; then
+            AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\r\n')"
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules origin \
+              "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
+          else
+            git -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules origin \
+              "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
+          fi
+          if [[ "$(git rev-parse --verify 'HEAD^{commit}')" != "${EXPECTED_MAIN_SHA}" ]]; then
+            echo "HEAD moved unexpectedly during pull request head fetch." >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "Working tree became dirty after pull request object fetch." >&2
+            exit 1
+          fi
+      - name: Setup bubblewrap and validator dependencies
+        if: ${{ !inputs.dry-run }}
+        env:
+          ALLOW_USERNS_SYSCTL: ${{ vars.AUTOSYNC_ALLOW_USERNS_SYSCTL }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap python3-yaml python3-packaging
+          /usr/bin/python3 -c 'import yaml, packaging.version'
+          bwrap --version
+          if ! bwrap --unshare-all --ro-bind / / "$(command -v true)" >/dev/null 2>&1; then
+            if [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" || "${ALLOW_USERNS_SYSCTL:-false}" == "true" ]]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            else
+              echo "ERROR: bubblewrap unprivileged user namespaces are restricted on this runner" >&2
+              exit 1
+            fi
+            bwrap --unshare-all --ro-bind / / "$(command -v true)"
+          fi
+      - name: Cache research tools
+        if: ${{ !inputs.dry-run && !(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/auto-sync-tools
+          key: auto-sync-tools-v1-${{ runner.os }}-${{ runner.arch }}-ghmcp-2.0.1-crane-0.21.9
+      - name: Setup research tools
+        if: ${{ !inputs.dry-run && !(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') }}
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/auto-sync-tools"
+          mkdir -p "$tool_dir"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64)
+              ghmcp_url="https://github.com/github/github-mcp-server/releases/download/v2.0.1/github-mcp-server_Linux_x86_64.tar.gz"
+              ghmcp_sha="f39c3cf56e9b2883b64e30215a48a120d911e4ed0cd6a83dddae1260279b02e6"
+              crane_url="https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_x86_64.tar.gz"
+              crane_sha="5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2c2762d8f1a61b2f095699e"
+              ;;
+            aarch64|arm64)
+              ghmcp_url="https://github.com/github/github-mcp-server/releases/download/v2.0.1/github-mcp-server_Linux_arm64.tar.gz"
+              ghmcp_sha="f7efcb41853153e2bf45df92a0a18b585b0bc21fcbf9c00bf667f48ff9743c87"
+              crane_url="https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_arm64.tar.gz"
+              crane_sha="1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd"
+              ;;
+            *)
+              echo "Unsupported runner architecture: $arch" >&2
+              exit 1
+              ;;
+          esac
+          if [[ ! -x "$tool_dir/github-mcp-server" ]]; then
+            tmp_ghmcp="$(mktemp -d)"
+            curl -fsSL --retry 3 "$ghmcp_url" -o "$tmp_ghmcp/ghmcp.tar.gz"
+            echo "${ghmcp_sha}  $tmp_ghmcp/ghmcp.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp_ghmcp/ghmcp.tar.gz" -C "$tmp_ghmcp" github-mcp-server
+            install -m 0755 "$tmp_ghmcp/github-mcp-server" "$tool_dir/github-mcp-server"
+            rm -rf "$tmp_ghmcp"
+          fi
+          if [[ ! -x "$tool_dir/crane" ]]; then
+            tmp_crane="$(mktemp -d)"
+            curl -fsSL --retry 3 "$crane_url" -o "$tmp_crane/crane.tar.gz"
+            echo "${crane_sha}  $tmp_crane/crane.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp_crane/crane.tar.gz" -C "$tmp_crane" crane
+            install -m 0755 "$tmp_crane/crane" "$tool_dir/crane"
+            rm -rf "$tmp_crane"
+          fi
+          sudo install -m 0755 "$tool_dir/github-mcp-server" "$tool_dir/crane" /usr/local/bin/
+          github-mcp-server --version
+          crane version
+      - name: Run Loopwright Auto Gate
+        id: loopwright
+        uses: gpustack/loopwright@main
+        with:
+          taskpack-path: .auto-gate/taskpack.yaml
+          mode: auto
+          allow-privileged-execution: 'false'
+          allow-workflow-writes: 'false'
+          event-name: ${{ github.event_name }}
+          event-path: ${{ github.event_path }}
+          base-revision: ${{ steps.main_ref.outputs.sha }}
+          run-root: ${{ runner.temp }}/loopwright-auto-gate
+          run-id: auto-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          storage-profile: actions-basic
+          github-app-id: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_ID || vars.CI_GPUSTACK_LOOPWRIGHT_APP_ID }}
+          github-app-private-key: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY }}
+          output: json,github-step-summary
+          dry-run: ${{ inputs.dry-run && 'true' || 'false' }}
+          force: ${{ inputs.force && 'true' || 'false' }}
+        env:
+          LOOPWRIGHT_PROVIDER_TOKEN: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_CODEREVIEW_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_RUNNER_AUTOSYNC_LLM_AUTH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHON_BIN: /usr/bin/python3
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-gate-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/loopwright-auto-gate/**/run.json
+            ${{ runner.temp }}/loopwright-auto-gate/**/memory-publication.json
+            ${{ runner.temp }}/loopwright-auto-gate/**/artifacts/**/*.json
+            ${{ runner.temp }}/loopwright-auto-gate/**/breakout-request.v1.json
+            ${{ runner.temp }}/loopwright-auto-gate/lw-action-*/config/config.yaml
+            ${{ runner.temp }}/loopwright-auto-gate/lw-action-*/registry/registry.yaml
+            ${{ runner.temp }}/loopwright-auto-gate/lw-action-*/registry/.loopwright-baseline/conflicts.json
+            !${{ runner.temp }}/loopwright-auto-gate/**/secrets.json
+            !${{ runner.temp }}/loopwright-auto-gate/**/*.sqlite*
+          retention-days: 30
+          if-no-files-found: ignore

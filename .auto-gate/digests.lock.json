@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "taskpack": "auto-gate",
+  "entries": [
+    {
+      "path": ".auto-gate/checks",
+      "kind": "directory",
+      "sha256": "ad00c25a31f0051cf388274162d46b5d1802d1d689ad345aa62a07e84cd8ba34"
+    },
+    {
+      "path": ".auto-gate/instructions.md",
+      "kind": "file",
+      "sha256": "06deee13c7a7c48165b361c3284227601652299df6538c553e953ad2e0e1d4a1"
+    },
+    {
+      "path": ".auto-gate/scripts/extract_pack_slices.py",
+      "kind": "file",
+      "sha256": "7052fe7688b18132dd641d8f687ecf72cd0a38653996f0e5972956fabb5a57d6"
+    }
+  ]
+}
