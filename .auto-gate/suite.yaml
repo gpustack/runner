@@ -1,0 +1,22 @@
+apiVersion: loopwright.dev/v1alpha1
+kind: TaskpackSuite
+metadata:
+  name: auto-gate
+spec:
+  domains:
+    - id: pack-gate
+      taskpack: .auto-gate/taskpack.yaml
+  stages: []
+  handoffs:
+    - id: pack-auto-dispatch
+      on: pull_request.merged
+      domain: pack-gate
+      mode: workflow-dispatch
+      workflow: .github/workflows/pack.yml
+      ref: main
+      chainInputName: loopwright_chain
+      staticInputs:
+        runner_profile: "8x"
+        for_release: "true"
+        dry_run: "false"
+        with_cache: "true"

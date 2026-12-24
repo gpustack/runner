@@ -5,6 +5,10 @@
 # The workflow is triggered manually via the GitHub Actions UI.
 
 name: Pack
+run-name: >-
+  ${{ inputs.loopwright_chain != ''
+  && format('Pack {0}/{1} (loopwright_chain:{2})', inputs.backend, inputs.target, inputs.loopwright_chain)
+  || format('Pack {0}/{1}', inputs.backend, inputs.target) }}
 
 permissions:
   actions: write
@@ -99,6 +103,12 @@ on:
         required: false
         type: boolean
         default: false
+      # Loopwright repair chain identifier propagated by auto-gate handoffs.
+      loopwright_chain:
+        description: 'Optional 16-hex Loopwright auto-gate repair chain ID.'
+        required: false
+        type: string
+        default: ""
 
 env:
   INPUT_USERNAME: gpustack
@@ -467,7 +477,7 @@ jobs:
           signoff: true
           commit-message: "chore: update runner by gha workflow ${{ github.run_id }}"
           title: "chore: update runner by gha workflow ${{ github.run_id }}"
-          reviewers: ${{ github.actor }}
-          assignees: ${{ github.actor }}
+          reviewers: ${{ endsWith(github.actor, '[bot]') && '' || github.actor }}
+          assignees: ${{ endsWith(github.actor, '[bot]') && '' || github.actor }}
           body: |
             Update runner by GHA workflow [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
