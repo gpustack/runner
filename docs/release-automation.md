@@ -6,7 +6,7 @@ Static checks do not prove runtime or GPU compatibility.
 
 ## Architecture
 
-`.github/workflows/auto-sync.yml` runs a single `sync` job using `gpustack/loopwright` (pinned to `v0.0.10`) in `mode: auto` with `allow-privileged-execution: 'false'` and `allow-workflow-writes: 'false'`.
+`.github/workflows/auto-sync.yml` runs a single `sync` job using `gpustack/loopwright@main` in `mode: auto` with `allow-privileged-execution: 'false'` and `allow-workflow-writes: 'false'`.
 The job runs weekly on Sunday at 13:07 UTC, or by manual dispatch or an authorized PR command.
 When subscribed upstream releases match `.auto-sync/proposal.json` (and neither `force` nor `pack-run-url` is set), `mode: auto` runs check-only `no_change` verification with zero model calls; otherwise it dispatches `candidate` mode.
 It checks out and verifies the trusted default branch and supplies these files to Loopwright:
@@ -120,12 +120,14 @@ Run from the repository root:
 ```sh
 make prepare && uv sync --locked --all-packages
 LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-sync/checks/validate_candidate.sh
+LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-gate/checks/validate_repair.sh
 uv run pytest tests/gpustack_runner tests/pack
-uv run python -B .auto-sync/checks/lint_workflows.py .github/workflows/auto-sync.yml .github/workflows/pack.yml .github/workflows/ci.yml
+uv run python -B .auto-sync/checks/lint_workflows.py .github/workflows/auto-sync.yml .github/workflows/auto-gate.yml .github/workflows/pack.yml .github/workflows/ci.yml
 uv run mkdocs build --strict
 ```
 
 When editing `.auto-sync/instructions.md` or files under `.auto-sync/checks/`, refresh `.auto-sync/digests.lock.json` with `loopwright digest sync --taskpack .auto-sync/taskpack.yaml --repo .` and verify parity with `loopwright digest sync --taskpack .auto-sync/taskpack.yaml --repo . --check --json`.
+When editing `.auto-gate/instructions.md`, `.auto-gate/scripts/extract_pack_slices.py`, or files under `.auto-gate/checks/`, refresh `.auto-gate/digests.lock.json` with `loopwright digest sync --taskpack .auto-gate/taskpack.yaml --repo .`.
 
 To drive `.auto-sync/taskpack.yaml` locally through an external coding agent without provider API secrets, install the portable `loopwright-step` skill (`npx skills add gpustack/loopwright --skill loopwright-step`), step the manifest with `loopwright step next --taskpack .auto-sync/taskpack.yaml --repo "$PWD" --run-root <outside-dir> --run-id <run-id> --json`, and export the verified overlay after terminal settlement with `loopwright inspect --run-root <outside-dir> --run-id <run-id> --output <export-dir> --json`; see [Loopwright Coding Agents](https://docs.gpustack.ai/loopwright/latest/docs/operations/coding-agents/).
 
@@ -133,7 +135,29 @@ The tests and static checks run offline. They do not build images or validate GP
 
 ## After merge
 
-Human review and merge precede image production. Maintainers run Pack separately.
+Human review and merge precede image production.
+When an `auto-sync/*` or `loopwright/repair/*` pull request merges into `main`, `.github/workflows/auto-gate.yml` (`dispatch-pack`) runs `gpustack/loopwright@main` in `resolve-suite-only` mode against `.auto-gate/suite.yaml`:
+
+- `.auto-gate/scripts/extract_pack_slices.py` derives the affected `(backend, target)` slices (`vllm` and `sglang` only) from the merged diff.
+- Loopwright deduplicates active or completed `workflow_dispatch` runs (`read_actions`) and dispatches `.github/workflows/pack.yml` (`dispatch_workflow`) for each slice with `runner_profile=8x`, `for_release=true`, `dry_run=false`, `with_cache=true`, and a 16-hex `loopwright_chain` identifier.
+- When a `loopwright_chain:`-tagged `Pack` run completes with `failure` or `timed_out`, `repair-pack` runs `.auto-gate/taskpack.yaml` to inspect logs (`read_actions`) and open a bounded `loopwright/repair/*` pull request (up to 3 repair iterations, validated by `.auto-gate/checks/validate_repair.sh`). When a rerun completes with `success`, `repair-pack` supersedes open repair pull requests for that chain.
+- Authorized maintainers can also trigger `repair-pack` manually via `workflow_dispatch` or `/auto-gate` comments on an open pull request.
+
+### GitHub App permissions
+
+`Auto Sync` and `Auto Gate` authenticate through the `gpustack-loopwright` GitHub App (`CI_GPUSTACK_LOOPWRIGHT_APP_ID` and `CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY`).
+The App must declare and the `gpustack` organization installation must approve these repository permissions:
+
+| Permission | Access | Required by |
+| --- | --- | --- |
+| `Contents` | Read and write | `Auto Sync` and `Auto Gate` PR publication (`read_only`, `publish_pull_request`) |
+| `Pull requests` | Read and write | `Auto Sync` and `Auto Gate` PR publication (`publish_pull_request`) |
+| `Issues` | Read and write | PR comment / issue interactions |
+| `Actions` | Read and write | `Auto Gate` run deduplication & log staging (`read_actions`) and `Pack` handoff dispatch (`dispatch_workflow`) |
+| `Metadata` | Read-only | All installation token profiles |
+
+Updating repository permissions on the GitHub App does not take effect until an organization owner reviews and approves the pending permission update on the organization installation. If the App lacks `Actions: Read and write` or the installation has not approved it, `Auto Gate` fails closed with `TOKEN_BROKER_CONFIG_INVALID` (`HTTP 422`) when minting `read_actions` or `dispatch_workflow` tokens.
+
 `pack/merge_runner.sh` invokes `pack/promote_support.py` after validated collection.
 It promotes `prepared` rows to `published` only when all declared platforms have matching measured coverage.
 See [dependency metadata](dependency-metadata.md) for collection semantics and [packaging](packaging.md) for image production.
