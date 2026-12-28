@@ -2,29 +2,28 @@ ARG PYTHON_VERSION=3.14
 ARG CMAKE_MAX_JOBS
 ARG ROCM_VERSION=10.1.0
 ARG ROCM_ARCHS
-ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.35.0
-ARG VLLM_VERSION=0.35.0
-ARG VLLM_TORCH_VERSION=2.13.0
+ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.36.0
+ARG VLLM_VERSION=0.36.0
+ARG VLLM_TORCH_VERSION=2.14.0
 ARG VLLM_TORCH_ROCM_VERSION=${ROCM_VERSION}
 ## The ROCm base ships no lmcache of its own, so it is always built from source here.
-## vLLM 0.35.0's connector lock pins lmcache == 0.5.7.post1
-## (requirements/kv_connectors.txt). PyPI publishes only the post1 metadata
-## release of the same v0.5.7 git tag this recipe builds from, so the pin
-## records the tag. Keep in sync with the CUDA and SGLang pins —— see
+## vLLM 0.36.0's connector lock pins lmcache == 0.5.8
+## (requirements/kv_connectors.txt), and vLLM's own ROCm image builds the
+## same v0.5.8 tag from source (docker/Dockerfile.rocm LMCACHE_VERSION).
+## Keep in sync with the CUDA and SGLang pins —— see
 ## pack/cuda/Dockerfile.vllm.
-ARG VLLM_LMCACHE_VERSION=0.5.7
-## vLLM 0.35.0 still pins mooncake-transfer-engine-rocm == 0.3.14
+ARG VLLM_LMCACHE_VERSION=0.5.8
+## vLLM 0.36.0 still pins mooncake-transfer-engine-rocm == 0.3.14
 ## (requirements/rocm.txt); v0.3.14 ships the cp314 wheel the Python 3.14
 ## base needs. Upstream's HIP wheel uses libamdhip64.so.7 and
 ## libhsa-runtime64.so.1, present in the TheRock 10.0 base; re-inspect
 ## native loading in the published TheRock 10.1 image.
 ARG VLLM_MOONCAKE_VERSION=0.3.14
-## vLLM Omni v0.35.0rc1 (commit 3c25397f): the release aligned with vLLM
-## 0.35.0. Its config layer now warns and ignores the retired model_runner
-## profile settings that crashed vLLM 0.34's rc1 tag at config resolution on
-## ROCm (gpustack/gpustack#7223). Keep in sync with the CUDA pin; CANN stays
-## on the vLLM 0.34-aligned commit until its plugin engine line moves.
-ARG VLLM_OMNI_COMMIT=3c25397fae0dad53c8c6fbadc8b569dfaf830af4
+## vLLM Omni v0.36.0rc1 (commit 41a7bb9b): the release aligned with vLLM
+## 0.36.0. Keep in sync with the CUDA pin; CANN keeps the vLLM 0.35-aligned
+## commit (its plugin engine line stays at vLLM 0.35.0) until vllm-ascend
+## moves its pairing.
+ARG VLLM_OMNI_COMMIT=41a7bb9b387121555e34ec764d1bdcc6474eab35
 
 FROM ${VLLM_BASE_IMAGE} AS vllm-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -301,7 +300,7 @@ RUN <<EOF
     # Ray
 
     # Install Ray Client and Default.
-    # Ray 2.56.1: the ROCm series vLLM 0.35 declares (requirements/test/rocm.in
+    # Ray 2.56.1: the ROCm series vLLM 0.36 declares (requirements/test/rocm.in
     # ray[default]>=2.56.0,<2.57, matching the CUDA/CPU test series) and the
     # first line whose wheels cover the base's Python 3.14. ray >= 2.55
     # (ray-project/ray#61029) removed the arbitrary-node driver-connect

@@ -11,7 +11,7 @@ ARG SGLANG_TORCH_ROCM_VERSION=${ROCM_VERSION}
 ## rocm10-mi30x flavor stays on AMD's stable-wheel torch 2.11.0+rocm10.0.0, and
 ## LMCache is still built from source: upstream's ROCm wheels target the
 ## -rocm720-mi30x and vllm-openai-rocm images, not this base.
-ARG SGLANG_LMCACHE_VERSION=0.5.7
+ARG SGLANG_LMCACHE_VERSION=0.5.8
 
 FROM ${SGLANG_BASE_IMAGE} AS sglang-build
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
