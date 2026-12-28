@@ -85,6 +85,15 @@ def test_auto_gate_workflows_and_digests_are_valid() -> None:
     assert "loopwright_chain:" in str(pack_doc.get("run-name") or "")
     pack_inputs = pack_doc[True]["workflow_dispatch"]["inputs"]
     assert "loopwright_chain" in pack_inputs
+    pr_step = next(
+        step
+        for step in pack_doc["jobs"]["merge-runner"]["steps"]
+        if step.get("name") == "Pull Request"
+    )
+    for field in ("reviewers", "assignees"):
+        expr = str(pr_step["with"][field])
+        assert "&& ''" not in expr, f"falsy ternary in pack.yml {field}: {expr}"
+        assert "!endsWith(github.actor, '[bot]') && github.actor || ''" in expr
 
     suite_doc = yaml.safe_load(
         (REPO_ROOT / ".auto-gate" / "suite.yaml").read_text(encoding="utf-8"),

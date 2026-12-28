@@ -477,7 +477,7 @@ jobs:
           signoff: true
           commit-message: "chore: update runner by gha workflow ${{ github.run_id }}"
           title: "chore: update runner by gha workflow ${{ github.run_id }}"
-          reviewers: ${{ endsWith(github.actor, '[bot]') && '' || github.actor }}
-          assignees: ${{ endsWith(github.actor, '[bot]') && '' || github.actor }}
+          reviewers: ${{ !endsWith(github.actor, '[bot]') && github.actor || '' }}
+          assignees: ${{ !endsWith(github.actor, '[bot]') && github.actor || '' }}
           body: |
             Update runner by GHA workflow [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
