@@ -143,6 +143,18 @@ When an `auto-sync/*` or `loopwright/repair/*` pull request merges into `main`, 
 - When a `loopwright_chain:`-tagged `Pack` run completes with `failure` or `timed_out`, `repair-pack` runs `.auto-gate/taskpack.yaml` to inspect logs (`read_actions`) and open a bounded `loopwright/repair/*` pull request (up to 3 repair iterations, validated by `.auto-gate/checks/validate_repair.sh`). When a rerun completes with `success`, `repair-pack` supersedes open repair pull requests for that chain.
 - Authorized maintainers can also trigger `repair-pack` manually via `workflow_dispatch` or `/auto-gate` comments on an open pull request.
 
+### Auto Gate scope
+
+- **Handled:**
+  - Same-repo `auto-sync/*` and `loopwright/repair/*` pull requests merged into `main` touching `pack/matrix.yaml` or `pack/{cuda,rocm,cann}/**`, for active `vllm` and `sglang` targets only.
+  - Standard (non-`post_operation`) `Pack` runs carrying `loopwright_chain:` that finish with `failure`, `timed_out`, or `success`.
+- **Not handled (must be run or fixed manually):**
+  - `post_operation` Pack runs (mutating released images).
+  - `voxbox` and `mindie` targets, and backends outside `cuda`, `rocm`, and `cann` (`corex`, `dtk`, `hggc`, `maca`, `musa`).
+  - Regular business pull requests or fork pull requests (branches outside `auto-sync/*` and `loopwright/repair/*`).
+  - Manual `Pack` runs without `loopwright_chain:`.
+  - Failures in protected files (such as `.github/**`, `.auto-sync/**`, `.auto-gate/**`, or `gpustack_runner/**`), which settle as `blocked` without opening a repair PR.
+
 ### GitHub App permissions
 
 `Auto Sync` and `Auto Gate` authenticate through the `gpustack-loopwright` GitHub App (`CI_GPUSTACK_LOOPWRIGHT_APP_ID` and `CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY`).

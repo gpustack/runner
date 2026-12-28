@@ -6,6 +6,14 @@ Never execute downloaded scripts, hooks, Docker builds, or Pack workflows.
 
 ## 1. Scope and Safety Boundaries
 
+Auto Gate ONLY handles standard `Pack` image builds for `cuda`, `rocm`, and `cann` targeting `vllm` and `sglang`.
+Auto Gate does NOT handle:
+- `post_operation` Pack runs (in-place mutations of released images)
+- `voxbox` or `mindie` targets, or backends outside `cuda`, `rocm`, and `cann` (`corex`, `dtk`, `hggc`, `maca`, `musa`)
+- Failures caused by protected workflow, CI, or tooling files (such as `.github/**`) rather than editable recipes
+
+If the failed `Pack` run falls outside this scope, make no edits and settle immediately as `blocked` with the exact reason.
+
 Edit only the files needed to fix the failing `(backend, target)` build inside writable scope:
 - `pack/matrix.yaml`
 - `pack/cuda/Dockerfile.vllm`, `pack/cuda/Dockerfile.sglang`, `pack/cuda/patches/**`
