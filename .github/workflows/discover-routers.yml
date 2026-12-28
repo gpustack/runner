@@ -72,7 +72,7 @@ jobs:
     steps:
       - name: Checkout
         if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install crane
@@ -86,7 +86,7 @@ jobs:
           python3 -c 'import packaging.version'
       - name: Login to Docker Hub
         if: ${{ (!inputs.source || inputs.source == 'all' || inputs.source == matrix.source) && matrix.source != 'mindie-motor' && env.DOCKERHUB_PASSWORD != '' }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_PASSWORD }}
@@ -110,7 +110,7 @@ jobs:
           python3 pack/discover_role_images.py "${args[@]}" > "$RUNNER_TEMP/$ARCHITECTURE.json"
       - name: Upload platform result
         if: ${{ !inputs.source || inputs.source == 'all' || inputs.source == matrix.source }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: router-discovery-${{ matrix.source }}-${{ matrix.architecture }}
           path: ${{ runner.temp }}/${{ matrix.architecture }}.json
@@ -125,12 +125,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           ref: main
       - name: Download successful discovery results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: router-discovery-*
           merge-multiple: false
@@ -187,7 +187,7 @@ jobs:
       - name: Generate pull request token
         id: token
         if: steps.prepare.outputs.changed == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
           private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
@@ -195,7 +195,7 @@ jobs:
           permission-pull-requests: write
       - name: Open Prepare PR
         if: steps.prepare.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ steps.token.outputs.token }}
           branch: automation/router-prepare

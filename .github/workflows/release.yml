@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           lfs: true
           fetch-depth: 0
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - name: Setup UV
         continue-on-error: true
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.2 # astral ships exact tags only since v8
         with:
           version: "0.8.24"
           enable-cache: true
@@ -61,7 +61,7 @@ jobs:
           make build
       - name: Release Assets
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           fail_on_unmatched_files: true
           # Every tag release starts as a pre-release carrying a generated baseline

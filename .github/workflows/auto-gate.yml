@@ -79,7 +79,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout merged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
@@ -134,7 +134,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
@@ -206,7 +206,7 @@ jobs:
           fi
       - name: Cache research tools
         if: ${{ !inputs.dry-run && !(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/auto-sync-tools
           key: auto-sync-tools-v1-${{ runner.os }}-${{ runner.arch }}-ghmcp-2.0.1-crane-0.21.9
@@ -279,7 +279,7 @@ jobs:
           PYTHON_BIN: /usr/bin/python3
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: auto-gate-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

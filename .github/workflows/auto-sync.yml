@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
@@ -119,7 +119,7 @@ jobs:
           /usr/bin/python3 -c 'import yaml, packaging.version'
       - name: Cache research tools
         if: ${{ !inputs.dry-run }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/auto-sync-tools
           key: auto-sync-tools-v1-${{ runner.os }}-${{ runner.arch }}-ghmcp-2.0.1-crane-0.21.9
@@ -193,7 +193,7 @@ jobs:
           PYTHON_BIN: /usr/bin/python3
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: auto-sync-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

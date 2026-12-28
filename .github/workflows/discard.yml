@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
         - name: Checkout
-          uses: actions/checkout@v4
+          uses: actions/checkout@v7
           with:
             fetch-depth: 1
             persist-credentials: false
@@ -69,12 +69,12 @@ jobs:
           run: ${{ github.workspace }}/pack/discard_runner.sh
         - name: Generate Pull Request Token
           id: generate-prt
-          uses: actions/create-github-app-token@v2
+          uses: actions/create-github-app-token@v3
           with:
             app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
             private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
         - name: Pull Request
-          uses: peter-evans/create-pull-request@v7
+          uses: peter-evans/create-pull-request@v8
           with:
             token: ${{ steps.generate-prt.outputs.token }}
             branch: "create-pull-request/discard-runner-${{ github.run_id }}"
