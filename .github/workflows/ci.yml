@@ -56,13 +56,13 @@ jobs:
     runs-on: ${{ matrix.os == 'linux' && 'ubuntu-24.04' || 'macos-15' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
           persist-credentials: false
       - name: Setup UV
         continue-on-error: true
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10
         with:
           version: "0.8.24"
           enable-cache: true
@@ -78,7 +78,7 @@ jobs:
         if: matrix.os == 'linux' && matrix.python-version == '3.12'
         run: uv run mkdocs build --strict
       - name: Upload Assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 5
           path: dist/*
