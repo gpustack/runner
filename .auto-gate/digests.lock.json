@@ -10,7 +10,7 @@
     {
       "path": ".auto-gate/instructions.md",
       "kind": "file",
-      "sha256": "06deee13c7a7c48165b361c3284227601652299df6538c553e953ad2e0e1d4a1"
+      "sha256": "ca7e6d67c14a724c41476f47147fd2435a0d51085a5bd04abd8b915bf059269d"
     },
     {
       "path": ".auto-gate/scripts/extract_pack_slices.py",
