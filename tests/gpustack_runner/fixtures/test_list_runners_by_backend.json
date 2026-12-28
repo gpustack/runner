@@ -3053,7 +3053,7 @@
         "dependencies": {
           "diffusers": "0.37.0",
           "flashinfer-python": "0.7.7",
-          "lmcache": "0.5.7",
+          "lmcache": "0.5.8",
           "mooncake-transfer-engine": "0.3.14",
           "nixl": "1.6.0",
           "nixl-cu13": "1.6.0",
@@ -3076,7 +3076,7 @@
         "dependencies": {
           "diffusers": "0.37.0",
           "flashinfer-python": "0.7.7",
-          "lmcache": "0.5.7",
+          "lmcache": "0.5.8",
           "mooncake-transfer-engine": "0.3.14",
           "nixl": "1.6.0",
           "nixl-cu13": "1.6.0",
