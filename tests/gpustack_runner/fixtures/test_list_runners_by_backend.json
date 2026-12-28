@@ -5808,7 +5808,7 @@
         "deprecated": false,
         "dependencies": {
           "diffusers": "0.37.0",
-          "lmcache": "0.5.7",
+          "lmcache": "0.5.8",
           "nixl-cu12": "1.6.0",
           "sglang": "1.0.1",
           "sglang-kernel": "0.4.12",
