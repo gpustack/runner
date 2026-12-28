@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - name: Setup UV
         continue-on-error: true
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2 # astral ships exact tags only since v8
         with:
           version: "0.8.24"
           enable-cache: true
