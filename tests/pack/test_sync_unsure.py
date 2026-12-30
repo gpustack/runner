@@ -421,17 +421,136 @@ def _setup_repo_copy(tmp_path: Path) -> Path:
         REPO_ROOT / "pack" / "dependencies.json",
         repo / "pack" / "dependencies.json",
     )
-    shutil.copy2(
-        REPO_ROOT / "docs" / "support-records.md",
-        repo / "docs" / "support-records.md",
+    # Pin deterministic external-vendor baseline records so tests stay isolated
+    # when live merge-runner PRs publish newer hggc/dtk/musa versions.
+    vendor_backends = {"hggc", "dtk", "musa"}
+    live_support_lines = (
+        (REPO_ROOT / "docs" / "support-records.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
     )
-    shutil.copy2(
-        REPO_ROOT / "docs" / "supported-runners.md",
-        repo / "docs" / "supported-runners.md",
+    pinned_vendor_rows = [
+        "| dtk | 26.04 | vllm | - | 0.18.1 | - | linux/amd64 | published |",
+        "| dtk | 26.04 | sglang | - | 0.5.10rc0 | - | linux/amd64 | published |",
+        "| hggc | 13.0 | vllm | - | 0.33.0 | - | linux/amd64 | published |",
+        "| hggc | 13.0 | sglang | - | 0.5.23 | - | linux/amd64 | published |",
+        "| musa | 4.1 | vllm | - | 0.9.2 | - | linux/amd64 | published |",
+        "| musa | 4.3 | sglang | - | 0.5.7 | - | linux/amd64 | published |",
+    ]
+    filtered_support: list[str] = []
+    for line in live_support_lines:
+        stripped = line.strip()
+        if stripped == "<!-- runner-support-records:end -->":
+            filtered_support.extend(pinned_vendor_rows)
+            filtered_support.append(line)
+            continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            cells = [c.strip() for c in stripped[1:-1].split("|")]
+            if cells and cells[0] in vendor_backends:
+                continue
+        filtered_support.append(line)
+    (repo / "docs" / "support-records.md").write_text(
+        "\n".join(filtered_support) + "\n",
+        encoding="utf-8",
     )
-    shutil.copy2(
-        REPO_ROOT / "gpustack_runner" / "runner.py.json",
-        repo / "gpustack_runner" / "runner.py.json",
+    (repo / "docs" / "supported-runners.md").write_text(
+        "# Supported runners\n\n"
+        "### Hygon DTK\n\n"
+        "| DTK Version <br/> (Variant) | vLLM | SGLang |\n"
+        "|---|---|---|\n"
+        "| 26.04 | `0.18.1` | `0.5.10`(rc) |\n\n"
+        "### T-Head HGGC\n\n"
+        "| HGGC Version <br/> (Variant) | vLLM | SGLang |\n"
+        "|---|---|---|\n"
+        "| 13.0 | `0.33.0` | `0.5.23` |\n\n"
+        "### MThreads MUSA\n\n"
+        "| MUSA Version <br/> (Variant) | vLLM | SGLang |\n"
+        "|---|---|---|\n"
+        "| 4.3.2 | | `0.5.7` |\n"
+        "| 4.1.0 | `0.9.2` | |\n",
+        encoding="utf-8",
+    )
+    live_catalog = json.loads(
+        (REPO_ROOT / "gpustack_runner" / "runner.py.json").read_text(encoding="utf-8"),
+    )
+    pinned_catalog = [
+        entry
+        for entry in live_catalog
+        if not (isinstance(entry, dict) and entry.get("backend") in vendor_backends)
+    ]
+    pinned_catalog.extend(
+        [
+            {
+                "backend": "dtk",
+                "backend_version": "26.04",
+                "original_backend_version": "26.04",
+                "backend_variant": "",
+                "service": "vllm",
+                "service_version": "0.18.1",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:dtk26.04-vllm0.18.1",
+                "deprecated": False,
+            },
+            {
+                "backend": "dtk",
+                "backend_version": "26.04",
+                "original_backend_version": "26.04",
+                "backend_variant": "",
+                "service": "sglang",
+                "service_version": "0.5.10rc0",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:dtk26.04-sglang0.5.10rc0",
+                "deprecated": False,
+            },
+            {
+                "backend": "hggc",
+                "backend_version": "13.0",
+                "original_backend_version": "13.0",
+                "backend_variant": "",
+                "service": "vllm",
+                "service_version": "0.33.0",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:hggc13.0-vllm0.33.0",
+                "deprecated": False,
+            },
+            {
+                "backend": "hggc",
+                "backend_version": "13.0",
+                "original_backend_version": "13.0",
+                "backend_variant": "",
+                "service": "sglang",
+                "service_version": "0.5.23",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:hggc13.0-sglang0.5.23",
+                "deprecated": False,
+            },
+            {
+                "backend": "musa",
+                "backend_version": "4.1",
+                "original_backend_version": "4.1.0",
+                "backend_variant": "",
+                "service": "vllm",
+                "service_version": "0.9.2",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:musa4.1-vllm0.9.2",
+                "deprecated": False,
+            },
+            {
+                "backend": "musa",
+                "backend_version": "4.3",
+                "original_backend_version": "4.3.2",
+                "backend_variant": "",
+                "service": "sglang",
+                "service_version": "0.5.7",
+                "platform": "linux/amd64",
+                "docker_image": "gpustack/runner:musa4.3-sglang0.5.7",
+                "deprecated": False,
+            },
+        ],
+    )
+    (repo / "gpustack_runner" / "runner.py.json").write_text(
+        json.dumps(pinned_catalog, indent=2) + "\n",
+        encoding="utf-8",
     )
     for backend_dir in ("cuda", "rocm", "cann", "corex", "dtk", "hggc", "maca", "musa"):
         src_dir = REPO_ROOT / "pack" / backend_dir

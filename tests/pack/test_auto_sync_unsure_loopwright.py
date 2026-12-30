@@ -853,6 +853,72 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
     assert pack_url_res.returncode != 0
     assert "PACK_RUN_URL" in pack_url_res.stderr
 
+    # Positive: once Pack (merge-runner) promotes a previously-ready release from
+    # prepared -> published and records it in runner.py.json, live-repo validation
+    # (candidate == base) must stay green without requiring manual edits to proposal.json.
+    promoted_support = support_path.read_text(encoding="utf-8").replace(
+        "| musa | 9.9 | sglang | - | 99.0.0 | - | linux/amd64 | prepared |",
+        "| musa | 9.9 | sglang | - | 99.0.0 | - | linux/amd64 | published |",
+    )
+    support_path.write_text(promoted_support, encoding="utf-8")
+    catalog_path = cand / "gpustack_runner" / "runner.py.json"
+    catalog_entries = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog_entries.append(
+        {
+            "backend": "musa",
+            "backend_version": "9.9",
+            "original_backend_version": "9.9.1",
+            "backend_variant": "",
+            "service": "sglang",
+            "service_version": "99.0.0",
+            "platform": "linux/amd64",
+            "docker_image": "gpustack/runner:musa9.9-sglang99.0.0",
+            "deprecated": False,
+        },
+    )
+    catalog_path.write_text(json.dumps(catalog_entries) + "\n", encoding="utf-8")
+
+    promoted_live_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(cand),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert promoted_live_res.returncode == 0, (
+        promoted_live_res.stderr + promoted_live_res.stdout
+    )
+
+    # Negative: a NEW Auto Sync Unsure candidate proposing an already-published
+    # release (base has it published and unchanged, candidate newly sets ready)
+    # must still fail closed.
+    (base / "docs" / "support-records.md").write_text(
+        promoted_support,
+        encoding="utf-8",
+    )
+    (base / "gpustack_runner" / "runner.py.json").write_text(
+        json.dumps(catalog_entries) + "\n",
+        encoding="utf-8",
+    )
+    dup_pub_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dup_pub_res.returncode != 0
+    assert "already published" in dup_pub_res.stderr
+
 
 @pytest.mark.parametrize(
     "mutation_kind,expected_error",

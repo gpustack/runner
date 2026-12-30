@@ -892,19 +892,52 @@ def _validate_support_records_and_floor(
         if not entry.get("deprecated", False):
             active_by_pair.setdefault((b, s), []).append((rt_v, eng_v))
 
-    # Every ready vendor subscription must have a matching prepared row and pass monotonic floor.
-    prepared_keys = {
-        (
-            str(rec["backend"]),
-            promote._runtime_version(str(rec["runtime"])),  # noqa: SLF001
-            str(rec["service"]),
-            str(rec["variant"]),
-            Version(str(rec["engine_version"])),
-            tuple(sorted(rec["platforms"])),
+    # Identify ready subscriptions carried over unchanged from baseline proposal.json
+    # (for example, on main or a merge-runner PR after Pack promotes prepared -> published).
+    baseline_same_ready: set[str] = set()
+    if base_dir is None or base_dir == candidate_dir:
+        baseline_same_ready = set(SUBSCRIPTIONS)
+    elif (base_dir / ".auto-sync-unsure" / "proposal.json").is_file():
+        base_prop = _load_json_strict(
+            base_dir / ".auto-sync-unsure" / "proposal.json",
+            "baseline .auto-sync-unsure/proposal.json",
         )
-        for rec in cand_records
-        if rec["status"] == "prepared"
-    }
+        base_subs = (
+            base_prop.get("subscriptions") if isinstance(base_prop, dict) else None
+        )
+        if isinstance(base_subs, dict):
+            for sub_id in SUBSCRIPTIONS:
+                b_ent = base_subs.get(sub_id)
+                c_ent = proposal["subscriptions"][sub_id]
+                if (
+                    isinstance(b_ent, dict)
+                    and b_ent.get("status") == "ready"
+                    and c_ent.get("status") == "ready"
+                    and b_ent.get("runtime") == c_ent.get("runtime")
+                    and b_ent.get("engine_version") == c_ent.get("engine_version")
+                    and b_ent.get("base_image") == c_ent.get("base_image")
+                ):
+                    baseline_same_ready.add(sub_id)
+
+    # Every ready vendor subscription must have a matching prepared (or carried-over published)
+    # row and pass the monotonic version floor.
+    records_by_status: dict[
+        str,
+        set[tuple[str, Version, str, str, Version, tuple[str, ...]]],
+    ] = {"prepared": set(), "published": set()}
+    for rec in cand_records:
+        rec_status = str(rec["status"])
+        if rec_status in records_by_status:
+            records_by_status[rec_status].add(
+                (
+                    str(rec["backend"]),
+                    promote._runtime_version(str(rec["runtime"])),  # noqa: SLF001
+                    str(rec["service"]),
+                    str(rec["variant"]),
+                    Version(str(rec["engine_version"])),
+                    tuple(sorted(rec["platforms"])),
+                ),
+            )
     for sub_id in SUBSCRIPTIONS:
         entry = proposal["subscriptions"][sub_id]
         if entry["status"] != "ready":
@@ -913,10 +946,13 @@ def _validate_support_records_and_floor(
         rt_v = promote._runtime_version(str(entry["runtime"]))  # noqa: SLF001
         eng_v = Version(str(entry["engine_version"]))
         pub_key = (backend, rt_v, svc, "", eng_v)
-        _require(
-            pub_key not in published_tuples,
-            f"ready subscription {sub_id} ({entry['runtime']}/{entry['engine_version']}) is already published",
-        )
+        is_carried_over = sub_id in baseline_same_ready
+        is_already_published = pub_key in published_tuples
+        if not is_carried_over:
+            _require(
+                not is_already_published,
+                f"ready subscription {sub_id} ({entry['runtime']}/{entry['engine_version']}) is already published",
+            )
         # Monotonic floor check.
         floor_entries = active_by_pair.get((backend, svc), [])
         same_rt_max = max((e for r, e in floor_entries if r == rt_v), default=None)
@@ -933,11 +969,18 @@ def _validate_support_records_and_floor(
                     eng_v >= overall_max,
                     f"ready subscription {sub_id} ({entry['engine_version']}) on older runtime {entry['runtime']} is below floor {overall_max}",
                 )
-        prep_key = (backend, rt_v, svc, "", eng_v, ("linux/amd64",))
-        _require(
-            prep_key in prepared_keys,
-            f"docs/support-records.md missing prepared row for ready subscription {sub_id} ({entry['runtime']}/{entry['engine_version']} linux/amd64)",
-        )
+        row_key = (backend, rt_v, svc, "", eng_v, ("linux/amd64",))
+        if is_carried_over and is_already_published:
+            _require(
+                row_key in records_by_status["prepared"]
+                or row_key in records_by_status["published"],
+                f"docs/support-records.md missing prepared or published row for ready subscription {sub_id} ({entry['runtime']}/{entry['engine_version']} linux/amd64)",
+            )
+        else:
+            _require(
+                row_key in records_by_status["prepared"],
+                f"docs/support-records.md missing prepared row for ready subscription {sub_id} ({entry['runtime']}/{entry['engine_version']} linux/amd64)",
+            )
 
 
 def _validate_host_receipts(
