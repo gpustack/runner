@@ -246,18 +246,20 @@ rules:
     platforms:
       - "linux/amd64"
     args:
-      - "DTK_VERSION=26.04"
-      - "VLLM_VERSION=0.18.1"
-      - "VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10"
+      - "DTK_VERSION=26.10"
+      - "PYTHON_VERSION=3.12"
+      - "VLLM_VERSION=0.28.1"
+      - "VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12@sha256:2b74e5d6eccc5554268f972061dd466aff16c8684a4a032b6a9f572b68db6efd"
   - backend: "dtk"
     services:
       - "sglang"
     platforms:
       - "linux/amd64"
     args:
-      - "DTK_VERSION=26.04"
-      - "SGLANG_VERSION=0.5.10rc0"
-      - "SGLANG_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.10rc0-ubuntu22.04-dtk26.04-py3.10"
+      - "DTK_VERSION=26.04.1"
+      - "PYTHON_VERSION=3.10"
+      - "SGLANG_VERSION=0.5.18"
+      - "SGLANG_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7"
 
   #
   # T-Head HGGC

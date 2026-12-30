@@ -4,8 +4,8 @@
   "versions": {
     "hggc-vllm": "0.33.0",
     "hggc-sglang": "1.0.0",
-    "dtk-vllm": "0.18.1",
-    "dtk-sglang": "0.5.10rc0",
+    "dtk-vllm": "0.28.1",
+    "dtk-sglang": "0.5.18",
     "musa-vllm": "0.28.0",
     "musa-sglang": "0.5.16"
   },
@@ -52,13 +52,13 @@
       ]
     },
     "dtk/vllm": {
-      "status": "blocked",
-      "runtime": "26.04",
-      "original_backend_version": "26.04",
-      "engine_version": "0.18.1",
-      "python_version": "3.10",
-      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10",
-      "reason": "The cookbook's newest mainline vLLM row is 0.28.1 (harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12, DTK 26.10, Python 3.12) but it cannot be proposed: inspect_oci_image failed with registry_unreachable (dial tcp 183.66.124.238:5443 i/o timeout fetching the manifest) and verify_dtk_lmcache settled blocked with unconfigured_dtk_pypi_index, so there is no verified public DTK_PYPI_INDEX receipt to pin DTK_PYPI_INDEX/VLLM_LMCACHE_VERSION; the checked-in 0.18.1 rule, Dockerfile, and versions entry are preserved and dtk/sglang is evaluated independently.",
+      "status": "unchanged",
+      "runtime": "26.10",
+      "original_backend_version": "26.10",
+      "engine_version": "0.28.1",
+      "python_version": "3.12",
+      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12@sha256:2b74e5d6eccc5554268f972061dd466aff16c8684a4a032b6a9f572b68db6efd",
+      "reason": "Synced manually to Hygon DTK 26.10 vLLM 0.28.1 (sha256:2b74e5d6..., verified via Pack Run 52749026172 on self-hosted ubuntu-24.04-cn runner).",
       "overlay_args": {},
       "patches": [],
       "sources": [
@@ -66,13 +66,13 @@
       ]
     },
     "dtk/sglang": {
-      "status": "blocked",
+      "status": "unchanged",
       "runtime": "26.04",
-      "original_backend_version": "26.04",
-      "engine_version": "0.5.10rc0",
+      "original_backend_version": "26.04.1",
+      "engine_version": "0.5.18",
       "python_version": "3.10",
-      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.10rc0-ubuntu22.04-dtk26.04-py3.10",
-      "reason": "The cookbook's newest mainline SGLang row is 0.5.18 (harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10, DTK 26.04.1, Python 3.10) but inspect_oci_image failed twice with registry_unreachable (dial tcp 183.66.124.238:5443 i/o timeout, then a 60s command timeout), so no linux/amd64 manifest receipt exists to digest-pin the base image; the checked-in 0.5.10rc0 rule, Dockerfile, and versions entry are preserved while the dtk/vllm block is tracked separately.",
+      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7",
+      "reason": "Synced manually to Hygon DTK 26.04.1 SGLang 0.5.18 (sha256:a19a5f25..., verified via crane manifest/config) for release Pack on self-hosted ubuntu-24.04-cn runner.",
       "overlay_args": {},
       "patches": [],
       "sources": [

@@ -4,9 +4,9 @@
 # Passthrough over the upstream vendor image with SHA-256-verified static tini
 # and Python interpreter alignment.
 
-ARG DTK_VERSION=26.04
-ARG SGLANG_VERSION=0.5.10rc0
-ARG SGLANG_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.10rc0-ubuntu22.04-dtk26.04-py3.10
+ARG DTK_VERSION=26.04.1
+ARG SGLANG_VERSION=0.5.18
+ARG SGLANG_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10@sha256:a19a5f25ef700c8fc8f830402eb23dd698a21fc3de49b3652c78391ad177bdd7
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 

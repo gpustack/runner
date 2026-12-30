@@ -4,9 +4,9 @@
 # Adds SHA-256-verified static tini, Python interpreter alignment, and vendor
 # pip.conf cleanup while preserving preinstalled DTK wheels verbatim.
 
-ARG DTK_VERSION=26.04
-ARG VLLM_VERSION=0.18.1
-ARG VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10
+ARG DTK_VERSION=26.10
+ARG VLLM_VERSION=0.28.1
+ARG VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12@sha256:2b74e5d6eccc5554268f972061dd466aff16c8684a4a032b6a9f572b68db6efd
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 

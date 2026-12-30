@@ -852,7 +852,7 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
     # a blocked subscription is rejected.
     saved_proposal = proposal_path.read_text(encoding="utf-8")
     bad_prop = json.loads(saved_proposal)
-    bad_prop["versions"]["dtk-vllm"] = "0.28.1"
+    bad_prop["versions"]["dtk-vllm"] = "99.99.0"
     bad_prop["subscriptions"]["dtk/vllm"]["status"] = "blocked"
     proposal_path.write_text(json.dumps(bad_prop, indent=2) + "\n", encoding="utf-8")
     bad_ver_res = subprocess.run(
