@@ -450,6 +450,25 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 30
+      # Persistent self-hosted runners retain images pulled by Collect Dependencies;
+      # remove only this job's exact digest so shared host images remain untouched.
+      - name: Cleanup Self-Hosted Pulled Image
+        if: ${{ always() && runner.environment == 'self-hosted' && github.event.inputs.dry_run == 'false' }}
+        env:
+          REPOSITORY: ${{ env.INPUT_NAMESPACE }}/${{ env.INPUT_REPOSITORY }}
+          PACKAGE_DIGEST: ${{ steps.package.outputs.digest }}
+          SQUASH_DIGEST: ${{ steps.squash.outputs.digest }}
+          IS_SQUASHED: ${{ matrix.preserve_base_layers == true && matrix.squash == true }}
+        run: |
+          set -euo pipefail
+          if [[ "${IS_SQUASHED}" == "true" ]]; then
+            final_digest="${SQUASH_DIGEST}"
+          else
+            final_digest="${PACKAGE_DIGEST}"
+          fi
+          if [[ -n "${final_digest}" ]]; then
+            docker image rm -f "${REPOSITORY}@${final_digest}" || true
+          fi
 
   # Merge all architecture images into manifest list.
   manifest:

@@ -589,13 +589,28 @@ def test_pack_workflow_vendor_wiring_order_and_guards() -> None:
         == "gpustack/.github/.github/actions/maximize-root-space@main"
     )
     root_disk_if = str(root_disk_step.get("if", ""))
+    assert "runner.environment == 'github-hosted'" in root_disk_if
     assert "matrix.preserve_base_layers == true" in root_disk_if
     assert "dry_run == 'false'" in root_disk_if
 
     disk_if = str(disk_step.get("if", ""))
+    assert "runner.environment == 'github-hosted'" in disk_if
     assert "matrix.preserve_base_layers != true" in disk_if
     assert "runner_profile == 'normal'" in disk_if
     assert "dry_run == 'false'" in disk_if
+
+    # Self-hosted runners remove only the exact digest pulled by Collect Dependencies.
+    self_hosted_cleanup_idx, self_hosted_cleanup_step = _step_by_name(
+        steps,
+        "Cleanup Self-Hosted Pulled Image",
+    )
+    upload_deps_idx, _ = _step_by_name(steps, "Upload Dependencies")
+    assert collect_idx < upload_deps_idx < self_hosted_cleanup_idx
+    sh_cleanup_if = str(self_hosted_cleanup_step.get("if", ""))
+    assert "always()" in sh_cleanup_if
+    assert "runner.environment == 'self-hosted'" in sh_cleanup_if
+    assert "dry_run == 'false'" in sh_cleanup_if
+    assert "${{" not in str(self_hosted_cleanup_step.get("run", ""))
 
     # Pack defaults to 8x while allowing normal, 4x, 8x, 16x, and 32x profiles.
     runner_profile_input = raw_doc[True]["workflow_dispatch"]["inputs"][
