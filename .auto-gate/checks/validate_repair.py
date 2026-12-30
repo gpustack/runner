@@ -39,6 +39,7 @@ PROTECTED_PATH_PATTERNS: tuple[str, ...] = (
     ".claude/**",
     "AGENTS.md",
     ".auto-sync/**",
+    ".auto-sync-unsure/**",
     ".auto-gate/**",
     ".github/**",
     "gpustack_runner/**",

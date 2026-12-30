@@ -91,11 +91,11 @@ def test_auto_gate_workflows_and_digests_are_valid() -> None:
     )
     assert "'ubuntu-24.04-4x'" in str(auto_sync_doc["jobs"]["sync"]["runs-on"])
 
-    auto_sync_unsure_doc = yaml.safe_load(
-        (REPO_ROOT / ".github" / "workflows" / "auto-sync-unsure.yml").read_text(
-            encoding="utf-8",
-        ),
-    )
+    auto_sync_unsure_raw = (
+        REPO_ROOT / ".github" / "workflows" / "auto-sync-unsure.yml"
+    ).read_text(encoding="utf-8")
+    assert "uses: gpustack/loopwright@main" in auto_sync_unsure_raw
+    auto_sync_unsure_doc = yaml.safe_load(auto_sync_unsure_raw)
     assert (
         auto_sync_unsure_doc[True]["workflow_dispatch"]["inputs"]["runner_profile"][
             "default"
@@ -103,7 +103,7 @@ def test_auto_gate_workflows_and_digests_are_valid() -> None:
         == "4x"
     )
     assert "'ubuntu-24.04-4x'" in str(
-        auto_sync_unsure_doc["jobs"]["discover"]["runs-on"],
+        auto_sync_unsure_doc["jobs"]["sync"]["runs-on"],
     )
 
     auto_gate_raw = (REPO_ROOT / ".github" / "workflows" / "auto-gate.yml").read_text(

@@ -26,7 +26,7 @@ Edit only the files needed to fix the failing `(backend, target)` build inside w
 - `docs/support-records.md`, `docs/supported-runners.md`, `README.md`
 
 NEVER edit:
-- `.auto-sync/**`, `.auto-gate/**`, `.github/**`, `gpustack_runner/**`, `pack/*.py`, `pack/*.sh`, `pack/unsure_sources.yaml`, `pack/dependencies.json`, `pack/prereleases.yaml`, `pack/.post_operation/**`
+- `.auto-sync/**`, `.auto-sync-unsure/**`, `.auto-gate/**`, `.github/**`, `gpustack_runner/**`, `pack/*.py`, `pack/*.sh`, `pack/unsure_sources.yaml`, `pack/dependencies.json`, `pack/prereleases.yaml`, `pack/.post_operation/**`
 - `pack/corex/**`, `pack/maca/**`, `pack/cuda/Dockerfile.voxbox`, `pack/cann/Dockerfile.mindie`, `pack/cann/patches/hixl/**`, `pack/cann/patches/mindie.zip`
 - Any `published` row in `docs/support-records.md` (only `Pack` / `merge-runner` promotes rows to `published`).
 

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "taskpack": "auto-sync-unsure",
+  "entries": [
+    {
+      "path": ".auto-sync-unsure/checks",
+      "kind": "directory",
+      "sha256": "0ee792453ade6013dd7db1c427037e7a1b27ce89aa02ed16c4b2a7e52d75ce5c"
+    },
+    {
+      "path": ".auto-sync-unsure/instructions.md",
+      "kind": "file",
+      "sha256": "5e6f98b8afe4e6d32a7ffbcb55b890455909abc0543650e8aa30a9aee9decb59"
+    }
+  ]
+}
