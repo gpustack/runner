@@ -429,6 +429,8 @@ def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
                             "DTK_VERSION=26.10",
                             "PYTHON_VERSION=3.12",
                             "VLLM_USE_V1=1",
+                            "PATH=/usr/local/bin:/usr/bin:/bin",
+                            "VIRTUAL_ENV=/root/.virtualenvs/sglang-default",
                             "PIP_INDEX_URL=https://user:supersecret@mirror.internal/simple?token=abc123",
                             "MY_API_TOKEN=ghp_1234567890abcdef1234567890",
                         ],
@@ -500,6 +502,7 @@ def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
     assert signals["has_nixl"] is True
     assert signals["has_pip_conf_mention"] is True
     assert signals["vllm_use_v1_env"] == "1"
+    assert signals["venv_not_on_path"] is True
 
     hints = set(audit["bundled_package_hints"])
     assert "vllm==0.28.1+dtk2610" in hints
@@ -517,6 +520,7 @@ def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
     assert "base_mentions_nixl" in warnings
     assert "base_mentions_pip_conf_or_index" in warnings
     assert "base_sets_VLLM_USE_V1=1" in warnings
+    assert "venv_not_on_path:/root/.virtualenvs/sglang-default" in warnings
 
     # Secret keys and embedded credentials/tokens must never leak into audit output.
     serialized_audit = json.dumps(audit)

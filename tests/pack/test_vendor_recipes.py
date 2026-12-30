@@ -372,6 +372,7 @@ def test_vendor_recipes_declare_buildkit_syntax_and_base_image_from(
     assert "-vanilla" not in text
     assert f"FROM ${{{base_arg}}} AS {service}" in lines
     assert "COPY --from=tini-fetch /tini /usr/local/bin/tini" in lines
+    assert 'ENV PATH="${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin:}${PATH}"' in lines
     assert (
         'ENTRYPOINT [ "tini", "--" ]' in lines or 'ENTRYPOINT ["tini", "--"]' in lines
     )
@@ -598,6 +599,74 @@ def test_python_alignment_rejects_mismatched_interpreters(
     )
     assert result.returncode != 0
     assert "Python interpreter mismatch" in result.stderr
+
+
+@pytest.mark.parametrize("backend,service", VENDOR_RECIPES)
+def test_python_alignment_enforces_virtual_env_parity(
+    tmp_path: Path,
+    backend: str,
+    service: str,
+) -> None:
+    script = extract_run_heredoc(_recipe_path(backend, service), "## Python")
+    sys_bin = _make_minimal_posix_bin(tmp_path / "sys", include_python3=True)
+    venv_dir = tmp_path / "venv"
+    venv_bin = venv_dir / "bin"
+    venv_bin.mkdir(parents=True)
+
+    # Positive: venv/bin precedes sys_bin on PATH (as set by ENV PATH) and only
+    # ships `python`; the block creates `python3` symlink and satisfies SELECT_INTERPRETER.
+    _write_executable(
+        venv_bin / "python",
+        f'#!/bin/sh\nexec "{sys.executable}" "$@"\n',
+    )
+    ok_env = {
+        "PATH": f"{venv_bin}:{sys_bin}",
+        "VIRTUAL_ENV": str(venv_dir),
+    }
+    ok_res = subprocess.run(
+        ["/bin/bash", "-eo", "pipefail", "-c", script],
+        env=ok_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
+    assert (venv_bin / "python3").is_symlink()
+    probe = subprocess.run(
+        [
+            "/bin/sh",
+            "-c",
+            collect_dependencies.SELECT_INTERPRETER,
+            "probe",
+            "",
+            "import sys; print(sys.executable)",
+        ],
+        env=ok_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+    # Negative: VIRTUAL_ENV points at a different interpreter than PATH's python.
+    other_venv = tmp_path / "other_venv"
+    (other_venv / "bin").mkdir(parents=True)
+    _write_executable(
+        other_venv / "bin" / "python",
+        '#!/bin/sh\nprintf \'["/opt/other-venv", "/opt/other-venv/pure", "/opt/other-venv/plat"]\\n\'\n',
+    )
+    bad_res = subprocess.run(
+        ["/bin/bash", "-eo", "pipefail", "-c", script],
+        env={
+            "PATH": str(sys_bin),
+            "VIRTUAL_ENV": str(other_venv),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_res.returncode != 0
+    assert "Python interpreter mismatch" in bad_res.stderr
 
 
 @pytest.mark.parametrize("backend,service", PASSTHROUGH_RECIPES)

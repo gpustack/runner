@@ -51,12 +51,26 @@ SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
 COPY --from=tini-fetch /tini /usr/local/bin/tini
 
+# Ensure an active base-image VIRTUAL_ENV takes precedence on PATH so runtime
+# commands and SELECT_INTERPRETER resolve to the same service interpreter.
+ENV PATH="${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin:}${PATH}"
+
 ## Python
 
 RUN <<EOF
     # Python
-    # Keep python and python3 bound to the same environment so dependency collection
-    # (SELECT_INTERPRETER) never sees ambiguous interpreters on PATH.
+    # Keep VIRTUAL_ENV, python, and python3 bound to the same environment so
+    # dependency collection (SELECT_INTERPRETER) never sees ambiguous interpreters.
+
+    if [[ -n "${VIRTUAL_ENV:-}" && -d "${VIRTUAL_ENV}/bin" ]]; then
+        if [[ -x "${VIRTUAL_ENV}/bin/python" && ! -e "${VIRTUAL_ENV}/bin/python3" && ! -L "${VIRTUAL_ENV}/bin/python3" ]]; then
+            ln -s python "${VIRTUAL_ENV}/bin/python3"
+            hash -r
+        elif [[ -x "${VIRTUAL_ENV}/bin/python3" && ! -e "${VIRTUAL_ENV}/bin/python" && ! -L "${VIRTUAL_ENV}/bin/python" ]]; then
+            ln -s python3 "${VIRTUAL_ENV}/bin/python"
+            hash -r
+        fi
+    fi
 
     py3_bin="$(command -v python3 || true)"
     if [[ -z "${py3_bin}" ]]; then
@@ -79,6 +93,18 @@ RUN <<EOF
     if [[ "${py_id}" != "${py3_id}" ]]; then
         echo "[ERROR]: Python interpreter mismatch between ${py_bin} (${py_id}) and ${py3_bin} (${py3_id})" >&2
         exit 1
+    fi
+    if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+        venv_py="${VIRTUAL_ENV}/bin/python"
+        if [[ ! -x "${venv_py}" ]]; then
+            echo "[ERROR]: VIRTUAL_ENV interpreter unavailable: ${venv_py}" >&2
+            exit 1
+        fi
+        venv_id="$("${venv_py}" -B -c 'import json, sys, sysconfig; print(json.dumps([sys.prefix, sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')"
+        if [[ "${venv_id}" != "${py_id}" ]]; then
+            echo "[ERROR]: Python interpreter mismatch between ${venv_py} (${venv_id}) and ${py_bin} (${py_id})" >&2
+            exit 1
+        fi
     fi
 EOF
 

@@ -2373,6 +2373,13 @@ def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
         for k in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CONFIG_FILE")
     )
     vllm_use_v1_env = crane_res.env_map.get("VLLM_USE_V1")
+    virtual_env = crane_res.env_map.get("VIRTUAL_ENV", "").strip()
+    path_entries = [
+        p.rstrip("/") for p in crane_res.env_map.get("PATH", "").split(":") if p
+    ]
+    venv_not_on_path = bool(
+        virtual_env and f"{virtual_env.rstrip('/')}/bin" not in path_entries,
+    )
 
     pkg_hints: set[str] = set()
     for match in AUDIT_BUNDLED_PKG_HINT_RE.finditer(combined_blob):
@@ -2413,6 +2420,8 @@ def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
         warnings.append(
             f"base_sets_VLLM_USE_V1={_sanitize_audit_text(vllm_use_v1_env)}",
         )
+    if venv_not_on_path:
+        warnings.append(f"venv_not_on_path:{_sanitize_audit_text(virtual_env)}")
 
     return {
         "layer_count": crane_res.layer_count,
@@ -2431,6 +2440,7 @@ def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
             "has_cache_dit": has_cache_dit,
             "has_pip_conf_mention": has_pip_conf_mention,
             "vllm_use_v1_env": vllm_use_v1_env,
+            "venv_not_on_path": venv_not_on_path,
         },
         "bundled_package_hints": bundled_package_hints,
         "audit_warnings": warnings,
