@@ -61,7 +61,12 @@ Workspace and tool path rules:
   - A newer runtime line (for example `musa 5.2` vs `4.1`) may advance independently.
 - **Per-service split rules in `pack/matrix.yaml`**:
   - Keep every `hggc`, `dtk`, and `musa` rule scoped to a single service (`services: ["vllm"]` or `services: ["sglang"]`) with `platforms: ["linux/amd64"]`.
-  - Emit canonical ordered `args`: `<BACKEND>_VERSION=<original_backend_version>`, optional `PYTHON_VERSION=<major.minor>`, `<SERVICE>_VERSION=<engine_version>`, verified overlay args (`VLLM_OMNI_VERSION`, `VLLM_CACHE_DIT_VERSION`), `<SERVICE>_BASE_IMAGE=<pinned_image_ref>`, and preserve any existing `PACK_PRESERVE_BASE_LAYERS` / `PACK_SQUASH` control args.
+  - Emit canonical ordered `args`: `<BACKEND>_VERSION=<original_backend_version>`, optional `PYTHON_VERSION=<major.minor>`, `<SERVICE>_VERSION=<engine_version>`, verified overlay args (`VLLM_OMNI_VERSION`, `VLLM_CACHE_DIT_VERSION`), `<SERVICE>_BASE_IMAGE=<pinned_image_ref>`, and `PACK_*` control args per the squash policy below.
+  - **Base-layer upload vs. selective squash policy**:
+    - NEVER disable base/foreign-layer upload (`PACK_PRESERVE_BASE_LAYERS` must stay `true` / default for all external vendor rules so all upstream base and foreign/URL layers are materialized and uploaded to Docker Hub).
+    - Review `layer_audit.squash_recommendation` from `inspect_oci_image`:
+      - Set `PACK_SQUASH=false` in rule `args:` when `compressed_size_gib >= 15.0`, or when the base is already lean (`layer_count <= 10` with `0` foreign/URL layers), or when the base relies on `setcap`/`xattr`/hardlink deduplication or shared-base layer reuse.
+      - Keep default squash (`PACK_SQUASH=true`, omitted unless overriding) when `compressed_size_gib < 15.0` and the base is fragmented (`layer_count >= 20`) or carries foreign/URL layers (`foreign_layer_count > 0` or `url_layer_count > 0`).
 - **Thin vendor Dockerfile, layer audit, & patch invariants (`pack/{hggc,dtk,musa}/Dockerfile.*`)**:
   - Whenever a `"ready"` subscription updates `<BACKEND>_VERSION`, `<SERVICE>_VERSION`, or `<SERVICE>_BASE_IMAGE` in `pack/matrix.yaml`, update the matching pre-FROM default `ARG` lines in `pack/<backend>/Dockerfile.<service>` in lockstep so Dockerfile defaults stay identical to `pack/matrix.yaml` (required by CI `test_vendor_recipes.py` and `validate_unsure_candidate.sh`).
   - **Audit `inspect_oci_image` `layer_audit` against the target Dockerfile before marking `"ready"`**:

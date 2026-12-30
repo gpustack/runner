@@ -94,6 +94,19 @@ intermediate tags are retired from active external vendor rules.
 - **Base image resolution**: `base_image` resolves from `${SERVICE_UPPER}_BASE_IMAGE` or
   `${BACKEND_UPPER}_BASE_IMAGE` (failing if both are set to different values, or if
   `base_image` is empty or unsafe when `preserve_base_layers=true`).
+- **Base-layer upload vs. selective squash criteria**:
+  - **Mandatory base & foreign-layer upload (`PACK_PRESERVE_BASE_LAYERS=true`)**: never disable
+    `preserve_base_layers` for external vendor rules. Even when `PACK_SQUASH=false`, `Pack` still
+    materializes all upstream base/foreign/URL layers into standard distributable OCI layers,
+    pushes them to Docker Hub, and enforces zero foreign layers via `verify-manifest`.
+  - **Keep default squash (`PACK_SQUASH=true`)**: use when compressed base size is `< 15 GiB` and
+    the upstream image is fragmented (`layer_count >= 20`) or carries foreign/URL layers
+    (`foreign_layer_count > 0` or `url_layer_count > 0`).
+  - **Opt out with `PACK_SQUASH=false`**: set explicitly in the rule's `args:` when compressed
+    base size is `>= 15 GiB` (or uncompressed `> 60 GB`), when the base is already lean
+    (`layer_count <= 10` with zero foreign/URL layers), when the base depends on `setcap` /
+    `xattr` / hardlink deduplication or shared-base layer reuse, or when `squash-oci` fails or
+    increases final size.
 
 ## Standalone and bundled Routers
 

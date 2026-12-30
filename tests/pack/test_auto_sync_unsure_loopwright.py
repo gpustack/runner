@@ -521,6 +521,9 @@ def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
     assert "base_mentions_pip_conf_or_index" in warnings
     assert "base_sets_VLLM_USE_V1=1" in warnings
     assert "venv_not_on_path:/root/.virtualenvs/sglang-default" in warnings
+    # Only 2 layers and 0 foreign/url layers -> lean base recommends no_squash.
+    assert audit["squash_recommendation"] == "no_squash"
+    assert "recommend_no_squash_lean_base:2_layers" in warnings
 
     # Secret keys and embedded credentials/tokens must never leak into audit output.
     serialized_audit = json.dumps(audit)
@@ -537,6 +540,51 @@ def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
     ):
         assert secret not in serialized_audit, (
             f"secret leaked into layer_audit: {secret}"
+        )
+
+
+@pytest.mark.parametrize(
+    "layer_count,size_gib,foreign,url,expected_rec,expected_warn",
+    [
+        (8, 5.0, 0, 0, "no_squash", "recommend_no_squash_lean_base:8_layers"),
+        (8, 5.0, 1, 0, "squash", None),
+        (24, 5.0, 0, 0, "squash", None),
+        (35, 16.0, 1, 0, "no_squash", "recommend_no_squash_oversized:16.0GiB"),
+    ],
+)
+def test_layer_audit_squash_recommendation_thresholds(
+    layer_count: int,
+    size_gib: float,
+    foreign: int,
+    url: int,
+    expected_rec: str,
+    expected_warn: str | None,
+) -> None:
+    sync_mod = _load_module("sync_unsure_squash_rec_test", SYNC_MODULE_PATH)
+    total_bytes = int(size_gib * (1024**3))
+    crane_res = sync_mod.CraneResult(
+        image_ref="registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8",
+        pinned_image_ref="registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8@sha256:"
+        + "a" * 64,
+        digest="sha256:" + "a" * 64,
+        platform="linux/amd64",
+        os="linux",
+        architecture="amd64",
+        env_map={},
+        labels_map={},
+        layer_count=layer_count,
+        foreign_layer_count=foreign,
+        url_layer_count=url,
+        compressed_size_bytes=total_bytes,
+        layer_sizes=(total_bytes,),
+    )
+    audit = sync_mod.build_layer_audit(crane_res)
+    assert audit["squash_recommendation"] == expected_rec
+    if expected_warn is not None:
+        assert expected_warn in audit["audit_warnings"]
+    else:
+        assert not any(
+            w.startswith("recommend_no_squash_") for w in audit["audit_warnings"]
         )
 
 

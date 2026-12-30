@@ -2302,6 +2302,9 @@ MAX_AUDIT_TEXT_CHARS = 200
 MAX_AUDIT_PKG_HINTS = 32
 AUDIT_LARGE_IMAGE_GIB = 10.0
 AUDIT_LARGE_LAYER_COUNT = 25
+AUDIT_SQUASH_MIN_LAYERS = 20
+AUDIT_SQUASH_MAX_GIB = 15.0
+AUDIT_SQUASH_LEAN_MAX_LAYERS = 10
 
 
 def _sanitize_audit_text(text: str, *, max_chars: int = MAX_AUDIT_TEXT_CHARS) -> str:
@@ -2423,6 +2426,44 @@ def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
     if venv_not_on_path:
         warnings.append(f"venv_not_on_path:{_sanitize_audit_text(virtual_env)}")
 
+    has_foreign_or_url = (
+        crane_res.foreign_layer_count > 0 or crane_res.url_layer_count > 0
+    )
+    if compressed_gib >= AUDIT_SQUASH_MAX_GIB:
+        squash_recommendation = "no_squash"
+        squash_reason = (
+            f"compressed base size {compressed_gib} GiB >= {AUDIT_SQUASH_MAX_GIB} GiB; "
+            "set PACK_SQUASH=false while keeping PACK_PRESERVE_BASE_LAYERS=true so all "
+            "base and foreign layers are still uploaded"
+        )
+        warnings.append(f"recommend_no_squash_oversized:{compressed_gib}GiB")
+    elif (
+        crane_res.layer_count <= AUDIT_SQUASH_LEAN_MAX_LAYERS and not has_foreign_or_url
+    ):
+        squash_recommendation = "no_squash"
+        squash_reason = (
+            f"lean base image ({crane_res.layer_count} layers <= "
+            f"{AUDIT_SQUASH_LEAN_MAX_LAYERS}, 0 foreign/url layers); set PACK_SQUASH=false "
+            "while keeping PACK_PRESERVE_BASE_LAYERS=true so all base layers are uploaded"
+        )
+        warnings.append(
+            f"recommend_no_squash_lean_base:{crane_res.layer_count}_layers",
+        )
+    elif crane_res.layer_count >= AUDIT_SQUASH_MIN_LAYERS or has_foreign_or_url:
+        squash_recommendation = "squash"
+        squash_reason = (
+            f"fragmented or foreign-layer base ({crane_res.layer_count} layers, "
+            f"{crane_res.foreign_layer_count} foreign, {crane_res.url_layer_count} url, "
+            f"{compressed_gib} GiB < {AUDIT_SQUASH_MAX_GIB} GiB); keep default PACK_SQUASH=true"
+        )
+    else:
+        squash_recommendation = "squash"
+        squash_reason = (
+            f"moderate base ({crane_res.layer_count} layers, {compressed_gib} GiB); "
+            "default PACK_SQUASH=true is acceptable unless setcap/xattr/hardlinks or "
+            "shared-base layer reuse warrants PACK_SQUASH=false"
+        )
+
     return {
         "layer_count": crane_res.layer_count,
         "compressed_size_bytes": compressed_bytes,
@@ -2443,6 +2484,8 @@ def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
             "venv_not_on_path": venv_not_on_path,
         },
         "bundled_package_hints": bundled_package_hints,
+        "squash_recommendation": squash_recommendation,
+        "squash_reason": squash_reason,
         "audit_warnings": warnings,
         "history_tail": history_tail,
     }
