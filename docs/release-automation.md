@@ -113,6 +113,47 @@ For focused revisions, preserve human commits, accepted choices, and unrelated v
 Do not guess when feedback is ambiguous. Never wait for interactive approval, login, or clarification in CI.
 When `PACK_RUN_URL` is set, inspect the failed run, map failures to their subscriptions, and scope fixes accordingly.
 
+## Auto Sync Unsure
+
+`.github/workflows/auto-sync-unsure.yml` (`Auto Sync Unsure`) runs independently of primary
+offline `Auto Sync` to track public external vendor releases for `hggc`, `dtk`, and `musa`.
+It runs weekly on Sunday at 13:37 UTC (staggered 30 minutes after `Auto Sync`) or via manual
+`workflow_dispatch` with optional `backend` (`all`, `hggc`, `dtk`, `musa`), `dry-run`, and `force`
+inputs.
+
+- **Public-only and zero Docker Hub credentials**: `Auto Sync Unsure` holds no `CI_DOCKERHUB_PASSWORD`
+  and never pushes images to Docker Hub. HTTP fetches (`pack/sync_unsure.py`) enforce HTTPS-only,
+  SSRF-safe, size-capped `UrlPolicy` bounds.
+- **Declarative source catalog (`pack/unsure_sources.yaml`)**:
+  - **T-Head PPU (`hggc_aliyun_ppu`)**: scrapes Alibaba Cloud Lingjun PPU release notes with
+    bounded 2-level child-page following, allows only `accr-registry` and `egslingjun-registry`
+    references (excluding `scheduler:`), resolves `HGGC_VERSION` from OCI env or `sdk_to_hggc_version`
+    (failing closed to `blocked` on unmapped PPU SDK lines), and runs a read-only two-tier
+    `flytiger_pep503` verifier for `hggc/vllm` against `https://pkg.flytiger-eco.com/artifactory/api/pypi/pypi_index/simple/`
+    and `https://pkg.flytiger-eco.com/artifactory/pypi_generic/`. It parses PEP 503 HTML and
+    inspects wheel `METADATA` / sdist `PKG-INFO` in memory (`vllm-omni` matching both public
+    engine version and `ppu<sdk>`, plus aligned `cache-dit`) without ever invoking `pip` or
+    executing `setup.py`.
+  - **Hygon DTK (`dtk_hygon_cookbook`)**: parses `HYGON-AI/inference-cookbook-das`
+    `docs/model-deployment/docker_images.md` for `harbor.sourcefind.cn:5443/hcu/admin/base/{vllm,sglang}`.
+    When `dtk/vllm` lacks a configured `pypi_index_url` (`DTK_PYPI_INDEX`) to verify `lmcache`,
+    `dtk/vllm` settles as `blocked` for human pin confirmation while `dtk/sglang` proceeds
+    independently.
+  - **Moore Threads MUSA vLLM (`musa_vllm_github`)**: reads `MooreThreads/vllm-musa` GitHub
+    Releases for `registry.mthreads.com/mcconline/inference/vllm/vllm-openai` images.
+  - **Moore Threads MUSA SGLang (`musa_sglang_docs`)**: parses MThreads SGLang-MUSA online
+    release notes and filters strictly to `Intel/AMD` CPU platform rows, rejecting `Hygon` CPU
+    rows and skipping model-specific side tags by default.
+- **Verification, deduplication, and PR publication**: every candidate must match its source's
+  anchored `allowed_image_regexes`, must not use retired `-vanilla` tags, and must pass
+  anonymous `crane` verification (`manifest`, `digest`, and `config --platform linux/amd64` with
+  an empty temporary `DOCKER_CONFIG`). `pack/sync_unsure.py` checks `docs/support-records.md`
+  (`major.minor` `Runtime`), `docs/supported-runners.md`, and `gpustack_runner/runner.py.json`,
+  skips patch-only runtime bumps that collide on an already-published `(backend, major.minor, service, engine)`
+  tag, updates only `pack/matrix.yaml` and `prepared` rows in `docs/support-records.md`, and
+  opens per-backend `auto-sync-unsure/<backend>` PRs (skipping branch updates if non-bot human
+  commits exist unless `force=true`).
+
 ## Local verification
 
 Run from the repository root:
@@ -121,8 +162,13 @@ Run from the repository root:
 make prepare && uv sync --locked --all-packages
 LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-sync/checks/validate_candidate.sh
 LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-gate/checks/validate_repair.sh
-uv run pytest tests/gpustack_runner tests/pack
-uv run python -B .auto-sync/checks/lint_workflows.py .github/workflows/auto-sync.yml .github/workflows/auto-gate.yml .github/workflows/pack.yml .github/workflows/ci.yml
+uv run pytest
+uv run python -B .auto-sync/checks/lint_workflows.py --require-actionlint \
+  .github/workflows/auto-sync.yml \
+  .github/workflows/auto-sync-unsure.yml \
+  .github/workflows/auto-gate.yml \
+  .github/workflows/pack.yml \
+  .github/workflows/ci.yml
 uv run mkdocs build --strict
 ```
 
@@ -136,24 +182,25 @@ The tests and static checks run offline. They do not build images or validate GP
 ## After merge
 
 Human review and merge precede image production.
-When an `auto-sync/*` or `loopwright/repair/*` pull request merges into `main`, `.github/workflows/auto-gate.yml` (`dispatch-pack`) runs `gpustack/loopwright@main` in `resolve-suite-only` mode against `.auto-gate/suite.yaml`:
+When an `auto-sync/*`, `auto-sync-unsure/*`, or `loopwright/repair/*` pull request merges into `main`, `.github/workflows/auto-gate.yml` (`dispatch-pack`) runs `gpustack/loopwright@main` in `resolve-suite-only` mode against `.auto-gate/suite.yaml`:
 
-- `.auto-gate/scripts/extract_pack_slices.py` derives the affected `(backend, target)` slices (`vllm` and `sglang` only) from the merged diff.
+- `.auto-gate/scripts/extract_pack_slices.py` derives the affected `(backend, target)` slices (`vllm` and `sglang` only across `cuda`, `rocm`, `cann`, `hggc`, `dtk`, and `musa`) from modified Dockerfiles, `pack/<backend>/patches/<subdir>/...`, and per-rule signatures in `pack/matrix.yaml` (including `PACK_SQUASH` / `PACK_PRESERVE_BASE_LAYERS` changes).
 - Loopwright deduplicates active or completed `workflow_dispatch` runs (`read_actions`) and dispatches `.github/workflows/pack.yml` (`dispatch_workflow`) for each slice with `runner_profile=8x`, `for_release=true`, `dry_run=false`, `with_cache=true`, and a 16-hex `loopwright_chain` identifier.
-- When a `loopwright_chain:`-tagged `Pack` run completes with `failure` or `timed_out`, `repair-pack` runs `.auto-gate/taskpack.yaml` to inspect logs (`read_actions`) and open a bounded `loopwright/repair/*` pull request (up to 3 repair iterations, validated by `.auto-gate/checks/validate_repair.sh`). When a rerun completes with `success`, `repair-pack` supersedes open repair pull requests for that chain.
+- When a `loopwright_chain:`-tagged `Pack` run completes with `failure` or `timed_out`, `repair-pack` runs `.auto-gate/taskpack.yaml` to inspect logs (`read_actions`) and open a bounded `loopwright/repair/*` pull request (up to `maxRepairIterations: 3` and `maxRepairPrsPer24h: 6`, validated by `.auto-gate/checks/validate_repair.sh`). When a rerun completes with `success`, `repair-pack` supersedes open repair pull requests for that chain.
 - Authorized maintainers can also trigger `repair-pack` manually via `workflow_dispatch` or `/auto-gate` comments on an open pull request.
 
 ### Auto Gate scope
 
 - **Handled:**
-  - Same-repo `auto-sync/*` and `loopwright/repair/*` pull requests merged into `main` touching `pack/matrix.yaml` or `pack/{cuda,rocm,cann}/**`, for active `vllm` and `sglang` targets only.
+  - Same-repo `auto-sync/*`, `auto-sync-unsure/*`, and `loopwright/repair/*` pull requests merged into `main` touching `pack/matrix.yaml` or `pack/{cuda,rocm,cann,hggc,dtk,musa}/**`, for active `vllm` and `sglang` targets only.
   - Standard (non-`post_operation`) `Pack` runs carrying `loopwright_chain:` that finish with `failure`, `timed_out`, or `success`.
+  - For external vendor failures (`hggc`, `dtk`, `musa`), `repair-pack` fixes only editable recipe/overlay syntax, static `tini` wiring, `python`/`python3` alignment, `PACK_SQUASH=false` overrides in `pack/matrix.yaml` `args:`, or GitHub-verifiable patches under `pack/{hggc,dtk,musa}/patches/**`; it settles immediately as `blocked` on external registry or auth failures (`vendor_image.py` exit `3` or `4`, HTTP `401`/`403`/`404`), unverified vendor PyPI dependencies (`pkg.flytiger-eco.com` or unset `DTK_PYPI_INDEX`), or foreign-layer manifest rejections (`vendor_image.py` exit `6`).
 - **Not handled (must be run or fixed manually):**
   - `post_operation` Pack runs (mutating released images).
-  - `voxbox` and `mindie` targets, and backends outside `cuda`, `rocm`, and `cann` (`corex`, `dtk`, `hggc`, `maca`, `musa`).
-  - Regular business pull requests or fork pull requests (branches outside `auto-sync/*` and `loopwright/repair/*`).
+  - `voxbox` and `mindie` targets, and inactive/private backends outside `cuda`, `rocm`, `cann`, `hggc`, `dtk`, and `musa` (`corex`, `maca`).
+  - Regular business pull requests or fork pull requests (branches outside `auto-sync/*`, `auto-sync-unsure/*`, and `loopwright/repair/*`).
   - Manual `Pack` runs without `loopwright_chain:`.
-  - Failures in protected files (such as `.github/**`, `.auto-sync/**`, `.auto-gate/**`, or `gpustack_runner/**`), which settle as `blocked` without opening a repair PR.
+  - Failures in protected files (such as `.github/**`, `.auto-sync/**`, `.auto-gate/**`, `gpustack_runner/**`, `pack/*.py`, `pack/*.sh`, `pack/unsure_sources.yaml`, `pack/dependencies.json`, `pack/prereleases.yaml`, `pack/.post_operation/**`, `pack/corex/**`, or `pack/maca/**`), which settle as `blocked` without opening a repair PR.
 
 ### GitHub App permissions
 

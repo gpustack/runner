@@ -54,9 +54,12 @@ CUDA/VoxBox and CANN/MindIE have explicit rules for their existing published run
 1. Rules are filtered by backend and by the requested target service.
 2. Each rule resolves its own Dockerfile (passing its `flavor` when set) and merges that file's
    `ARG` defaults under the rule `args` (and any `INPUT_ARGS`) without leaking across rules.
-3. Backend and service versions are split into major/minor components for tag construction.
-4. Each surviving rule becomes one job per requested platform, carrying `flavor` (`""` when unset)
-   so both `Pack` and `make package` pass it to `pack/resolve_dockerfile.sh`.
+3. Rule-level vendor policies (`preserve_base_layers` and `squash`) and `base_image` are
+   derived from the rule's `backend`, `args`, and `post_operation`.
+4. Backend and service versions are split into major/minor components for tag construction.
+5. Each surviving rule becomes one job per requested platform, carrying `flavor` (`""` when unset),
+   `preserve_base_layers`, `squash`, and `base_image` so both `Pack` and `make package` pass
+   consistent settings to `pack/resolve_dockerfile.sh` and the build steps.
 
 The tag is assembled from those parts, following the naming convention: a backend version with
 its patch dropped, an optional backend variant, and the service with its full version. A `-dev`
@@ -69,6 +72,28 @@ builder named `gpustack` that supports emulation for foreign platforms.
 When switching an existing tag's base OS (such as migrating CANN `950` tags from Ubuntu to
 openEuler), dispatch `Pack` with `with_cache=false` so stale Ubuntu build-cache layers in
 `runner-build-cache` are not reused on the first openEuler build.
+
+### Matrix vendor policy (5-key schema)
+
+`pack/matrix.yaml` retains a strict 5-key rule schema (`backend`, `services`, `flavor`,
+`platforms`, `args`) so primary `.auto-sync/` validation remains isolated from external vendor
+extensions. External vendor services (`hggc`, `dtk`, `musa`) use separate per-service rules
+(`vllm` and `sglang`) referencing public upstream `*_BASE_IMAGE` tags or digests; `-vanilla`
+intermediate tags are retired from active external vendor rules.
+
+`pack/expand_matrix.sh` derives two boolean policy fields and `base_image` for every job:
+
+- **Defaults**: `preserve_base_layers=false` and `squash=false` for primary backends (`cuda`,
+  `rocm`, `cann`) and for any `post_operation` run; `preserve_base_layers=true` and
+  `squash=true` for active external vendors on standard builds.
+- **Control overrides in `args:`**: `PACK_PRESERVE_BASE_LAYERS=true|false` and
+  `PACK_SQUASH=true|false` (strict lowercase `true` or `false` only). `squash` defaults to
+  the resolved `preserve_base_layers` value, and `PACK_SQUASH=true` requires
+  `preserve_base_layers=true`. Unknown `PACK_*` keys fail expansion, and all `PACK_*` keys
+  are stripped from Docker `--build-arg` inputs before invoking BuildKit.
+- **Base image resolution**: `base_image` resolves from `${SERVICE_UPPER}_BASE_IMAGE` or
+  `${BACKEND_UPPER}_BASE_IMAGE` (failing if both are set to different values, or if
+  `base_image` is empty or unsafe when `preserve_base_layers=true`).
 
 ## Standalone and bundled Routers
 
@@ -173,6 +198,44 @@ Support status is documented separately, including what `prepared` and `publishe
 Related: [Dependency metadata](dependency-metadata.md) covers how validated receipts become the
 `dependencies` map of a runner entry.
 
+## Unified Pack vendor execution
+
+Primary backends (`cuda`, `rocm`, `cann`) keep direct `FROM` builds in `.github/workflows/pack.yml`
+unchanged, with no extra pre-pull, OCI layout rewriting, or squashing.
+
+When `dry_run` is `false` and `matrix.preserve_base_layers` is `true`, `Pack` runs the unified
+external vendor pipeline inside the `build` job using `pack/vendor_image.py` and pinned `crane`
+(`.github/actions/install-crane`):
+
+1. **Runner disk and cache hygiene**: runs `Maximize Docker Build Space` (including on `8x`
+   runners) and leaves `cache_to` empty to avoid multi-GB registry cache writes.
+2. **Materialize (`pack/vendor_image.py materialize`)**: pulls the upstream platform base image
+   anonymously with retries via `crane pull --format=oci --allow-nondistributable-artifacts`
+   (under an empty temporary `DOCKER_CONFIG`), downloads and SHA-256-verifies any missing
+   foreign-layer `urls`, rewrites `.foreign.` and `.nondistributable.` mediaTypes to standard
+   distributable OCI/Docker mediaTypes, strips `urls`, and exports
+   `<base_image>=oci-layout://<dir>@<digest>` to `docker/build-push-action@v7` `build-contexts:`.
+3. **Build and pre-record squash (`pack/vendor_image.py squash-oci`)**: when `matrix.squash`
+   is `true`, `Package` exports locally (`push: false`, `outputs: type=oci,tar=false,dest=...`)
+   instead of pushing directly. `squash-oci` flattens the image to a single layer via Buildx
+   `FROM scratch` + `COPY --from`, copies exact OCI runtime `config` JSON fields (`Env`,
+   filtered `Labels`, `User`, `WorkingDir`, `Volumes`, `StopSignal`, `Entrypoint`, and standalone
+   `Cmd`), pushes once via `crane push`, and outputs the final digest. When `squash` is `false`,
+   `Package` pushes directly and supplies its own digest.
+4. **Zero-foreign-layer gate (`pack/vendor_image.py verify-manifest`)**: inspects the pushed
+   Docker Hub digest via `crane manifest` **before** `Record Package Output`, rejecting any
+   manifest layer with `.foreign.`, `.nondistributable.`, or non-empty `urls` (and asserting a
+   single layer via `--expected-layers 1` when squashed). `pack/vendor_image.py` reports machine-readable
+   failures across exit codes `2` (`invalid_input`), `3` (`auth_denied`), `4`
+   (`upstream_unavailable`), `5` (`integrity_violation`), `6` (`foreign_layer_violation`), and
+   `7` (`build_or_push_failed`).
+5. **Cleanup and digest handoff**: removes temporary OCI directories (`always()`) before
+   `Collect Dependencies`, then passes the exact final pushed digest through `record-build` →
+   `collect-record` → `publish` → `merge-runner`.
+
+The legacy `.github/workflows/copy.yml` and `.github/workflows/squash.yml` workflows remain intact
+as standalone manual utilities outside this automated vendor pipeline.
+
 ## Recipe conventions
 
 Start a new recipe with comments describing its packaging steps and build arguments.
@@ -188,6 +251,32 @@ For example, CANN `950` (`A5`) vLLM rules set `flavor: "openeuler"` and build fr
 Define the service's named final target and preserve its runtime ancestry, platform branches, and entrypoint.
 Active recipes do not require dependency-probe arguments, shared mounts, embedded metadata, or export stages.
 Pack collects dependencies from the final image through the central collector.
+
+### Thin external vendor recipes
+
+Active external vendor recipes (`pack/hggc/Dockerfile.{vllm,sglang}`,
+`pack/dtk/Dockerfile.{vllm,sglang}`, and `pack/musa/Dockerfile.{vllm,sglang}`) follow a minimal
+contract without the legacy `runtime` apt/GCC/CMake/Python-buildkit stages, `uv`, or `tree`:
+
+- **Syntax and static `tini`**: start with `# syntax=docker/dockerfile:1`, fetch `tini-static-{amd64,arm64}`
+  (`v0.19.0`) in a pinned `FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch` stage with
+  SHA-256 verification (failing closed on checksum mismatch or unsupported `TARGETARCH`), copy
+  `/tini` to `/usr/local/bin/tini`, and set `ENTRYPOINT [ "tini", "--" ]`.
+- **Python alignment**: ensure `python` exists on `PATH` (symlinking `python3` if needed) and
+  verify `python` and `python3` report identical `[sys.prefix, purelib, platlib]` identities so
+  `pack/collect_dependencies.py` (`SELECT_INTERPRETER`) never fails with ambiguous environments.
+- **Passthrough services** (`hggc/sglang`, `dtk/sglang`, `musa/vllm`, `musa/sglang`): add only
+  static `tini`, Python alignment, and required runtime `ENV` variables over the public vendor base.
+- **Thin Python 3 overlays**:
+  - `pack/hggc/Dockerfile.vllm`: installs PPU `vllm_omni` (`VLLM_OMNI_VERSION`) and `cache-dit`
+    (`VLLM_CACHE_DIT_VERSION`) from `HGGC_PYPI_INDEX`, verifies `vllm_omni` `METADATA` declares
+    `cache-dit==` before filtering it out in favor of the PPU `cache-dit` pin, deduplicates GUI
+    OpenCV packages back to the base image's `opencv-python-headless` version, and applies patches
+    under `pack/hggc/patches/{vllm_omni,ray}/`.
+  - `pack/dtk/Dockerfile.vllm`: removes vendor `/root/.pip/pip.conf` and `/etc/pip.conf`, installs
+    `lmcache==${VLLM_LMCACHE_VERSION}` via `python3 -m pip` only when both `DTK_PYPI_INDEX` and
+    `VLLM_LMCACHE_VERSION` are non-empty, pins `numpy==1.26.4`, and uninstalls CUDA-only `nixl`,
+    `nixl-cu12`, and `nixl-cu13` (asserting `nixl_ep*` modules are absent).
 
 ### ROCm vLLM runtime lines
 
