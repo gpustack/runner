@@ -81,7 +81,12 @@ a name the mapping never records cannot corrupt the catalog, so it is ignored �
 routinely ship such duplicates.
 
 The collector runs the probe inside the final platform image and writes its receipt outside the
-image. Older post-operation Dockerfiles may still copy a
+image. Thin external vendor recipes (`hggc`, `dtk`, `musa`) omit the legacy `runtime` buildkit
+stage and instead align `python` and `python3` to the same environment during image build so
+`pack/collect_dependencies.py` (`SELECT_INTERPRETER`) resolves a single unambiguous interpreter.
+In `Pack`, pre-record `pack/vendor_image.py squash-oci` and `verify-manifest` complete before
+`Record Package Output`, guaranteeing `collect_dependencies.py` (`collect-record`) pulls, probes,
+and catalogs the final verified Docker Hub digest. Older post-operation Dockerfiles may still copy a
 `/etc/gpustack-runner/dependencies.json` layer, but that historical metadata is not authoritative —
 the receipt and the catalog entry are.
 
@@ -176,18 +181,30 @@ every image.
 ## Accelerator suffixes in engine versions
 
 Accelerator builds of vLLM are published as one distribution whose `VERSION` carries a local
-suffix, such as `0.29.0+cu129` or `0.29.0+rocm723`. T-Head PPU vendor builds suffix both vLLM and
-SGLang, such as `0.33.0+v0.1.0.ppu2.2.1`. These are suffixes of the version, not of the
-distribution name. Accelerator plugins are separate distributions in their own right, such as
-`vllm-ascend`, recorded under their own name. Dependency queries accept version ranges for
-plugins too; exact plugin matching applies to support promotion.
+suffix, such as `0.29.0+cu129` or `0.29.0+rocm723`. External vendor builds may suffix both
+vLLM and SGLang — for example `0.33.0+v0.1.0.ppu2.2.1` on T-Head PPU (`hggc`), `+das...` /
+`+dtk...` / `+empty` on Hygon DTK (`dtk`), and `+empty` / `+musa...` / `+YYYYMMDD` on MThreads
+MUSA (`musa`). These are suffixes of the version, not of the distribution name. Accelerator
+plugins are separate distributions in their own right, such as `vllm-ascend`, recorded under
+their own name. Dependency queries accept version ranges for plugins too; exact plugin matching
+applies to support promotion.
 
 Support promotion compares the collected installed version against the version the matrix
-requested. An exact match passes. Otherwise, for vLLM, and for SGLang on hggc, the comparison
-also accepts a build whose local suffix is the accelerator identifier for that backend
-(`cu<digits>` for cuda, `rocm<digits>` for rocm, `empty` for cann, and `v<release>.ppu<sdk>` for
-hggc) when the requested version carries no suffix of its own and the public parts are equal.
-The comparison is limited to release identity:
+requested. An exact match passes. Otherwise, `pack/promote_support.py` accepts a build whose
+local suffix matches the `(backend, service)`-scoped pattern for that target when the requested
+version carries no local suffix of its own and the public parts are equal:
+
+- `cuda/vllm`: `cu<digits>`
+- `rocm/vllm`: `rocm<digits>`
+- `cann/vllm`: `empty`
+- `hggc/vllm` and `hggc/sglang`: `v<release>.ppu<sdk>`
+- `dtk/vllm`: `empty`, `das<...>`, or `dtk<...>`; `dtk/sglang`: `das<...>` or `dtk<...>`
+- `musa/vllm`: `empty` or `musa<...>`; `musa/sglang`: `YYYYMMDD` or `musa<...>`
+
+Support promotion also normalizes `runtime` versions to `major.minor` consistently across all
+backends (for example `8.3.rc1` → `8.3`, `13.0.3` → `13.0`, `26.04` → `26.04`, and `4.3.2` →
+`4.3`) when matching measured builds against the `Runtime` column in
+[Support records](support-records.md). The comparison is limited to release identity:
 
 - Raw measured versions are retained in the resulting metadata; the suffix is not stripped.
 - The plugin is compared exactly, not by suffix rule.

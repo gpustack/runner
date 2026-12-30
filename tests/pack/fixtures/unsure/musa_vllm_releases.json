@@ -1,0 +1,26 @@
+[
+  {
+    "tag_name": "v0.29.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "Draft release: docker pull registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.29.0\n| PyTorch / torch_musa | 2.11.0.post2+musa5.2.0 |"
+  },
+  {
+    "tag_name": "v0.29.0rc1",
+    "draft": false,
+    "prerelease": true,
+    "body": "RC release: docker pull registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.29.0rc1"
+  },
+  {
+    "tag_name": "v0.28.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## Docker Image\n\n```bash\ndocker pull registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.28.0\n```\n\nModel previews also include `qwen38-flash-next`, `glm53-flash`, `flux3`, and historical `registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.24.0`.\n\n## Software Stack\n\n| Component | Version |\n| --- | --- |\n| PyTorch / torch_musa | 2.11.0.post2+musa5.2.0 |\n| Python | 3.10 |\n"
+  },
+  {
+    "tag_name": "v0.24.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "docker pull registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.24.0\n| PyTorch / torch_musa | 2.9.0+musa4.3.6 |"
+  }
+]

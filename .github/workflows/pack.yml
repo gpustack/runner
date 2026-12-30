@@ -198,11 +198,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Maximize Docker Build Space
-        if: ${{ github.event.inputs.dry_run == 'false' && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal') }}
+        if: ${{ github.event.inputs.dry_run == 'false' && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal' || matrix.preserve_base_layers == true) }}
         uses: gpustack/.github/.github/actions/maximize-docker-build-space@main
         with:
           deep-clean: true
           root-reserve-mb: 20480
+      - name: Install Crane
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        uses: ./.github/actions/install-crane
       - name: Setup BuildX
         uses: docker/setup-buildx-action@v4
         with:
@@ -231,6 +234,7 @@ jobs:
           INPUT_PLATFORM_TAG_CACHE: ${{ join(matrix.platform_tag_cache, ' ') }}
           INPUT_ARGS: ${{ join(matrix.args, ' ') }}
           INPUT_DOCKERFILE_FLAVOR: ${{ matrix.flavor }}
+          INPUT_PRESERVE_BASE_LAYERS: ${{ matrix.preserve_base_layers }}
         run: |
           #!/usr/bin/env bash
 
@@ -259,8 +263,9 @@ jobs:
             echo "EOF"
 
             # Export cache_to to GH output.
+            # Thin vendor jobs skip mode=max registry cache writes to avoid multi-GB cache bloat.
             echo "cache_to<<EOF"
-            if [[ -z "${INPUT_POST_OPERATION}" ]]; then
+            if [[ -z "${INPUT_POST_OPERATION}" && "${INPUT_PRESERVE_BASE_LAYERS:-false}" != "true" ]]; then
               for tag_cache in ${INPUT_PLATFORM_TAG_CACHE}; do
                 echo "type=registry,ignore-error=true,mode=max,compression=gzip,ref=${INPUT_NAMESPACE}/${INPUT_CACHE_REPOSITORY}:${tag_cache}"
               done
@@ -281,6 +286,20 @@ jobs:
             echo "EOF"
 
           } >>"$GITHUB_OUTPUT"
+      - name: Materialize Vendor Base Image
+        id: materialize
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        env:
+          BASE_IMAGE: ${{ matrix.base_image }}
+          PLATFORM: ${{ matrix.platform }}
+          OCI_DIR: ${{ runner.temp }}/vendor-base-oci
+        run: |
+          set -euo pipefail
+          python3 pack/vendor_image.py materialize \
+            --image "${BASE_IMAGE}" \
+            --platform "${PLATFORM}" \
+            --oci-dir "${OCI_DIR}" \
+            --github-output "${GITHUB_OUTPUT}"
       - name: Package
         id: package
         timeout-minutes: 360
@@ -293,12 +312,15 @@ jobs:
           ulimit: |
             nofile=65536:65536
           shm-size: '16G'
-          push: ${{ github.event.inputs.dry_run == 'false' }}
+          push: ${{ github.event.inputs.dry_run == 'false' && !(matrix.preserve_base_layers == true && matrix.squash == true) }}
+          outputs: ${{ (github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true && matrix.squash == true) && format('type=oci,tar=false,dest={0}/vendor-built-oci', runner.temp) || '' }}
           provenance: false
           sbom: false
           context: ${{ steps.metadata.outputs.docker_context }}
           file: ${{ steps.metadata.outputs.docker_file }}
-          build-contexts: ${{ steps.metadata.outputs.build_contexts }}
+          build-contexts: |
+            ${{ steps.metadata.outputs.build_contexts }}
+            ${{ steps.materialize.outputs.build_context }}
           platforms: ${{ matrix.platform }}
           target: ${{ matrix.service }}
           tags: |
@@ -309,19 +331,85 @@ jobs:
             ${{ steps.metadata.outputs.cache_from }}
           cache-to: |
             ${{ steps.metadata.outputs.cache_to }}
+      - name: Squash Vendor Image
+        id: squash
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true && matrix.squash == true }}
+        env:
+          BASE_OCI_DIR: ${{ runner.temp }}/vendor-base-oci
+          SRC_OCI: ${{ runner.temp }}/vendor-built-oci
+          PLATFORM: ${{ matrix.platform }}
+          TARGET_TAG: ${{ env.INPUT_NAMESPACE }}/${{ env.INPUT_REPOSITORY }}:${{ matrix.platform_tag }}
+          WORK_DIR: ${{ runner.temp }}/vendor-squash-work
+        run: |
+          set -euo pipefail
+          rm -rf "${BASE_OCI_DIR}"
+          python3 pack/vendor_image.py squash-oci \
+            --src-oci "${SRC_OCI}" \
+            --platform "${PLATFORM}" \
+            --tag "${TARGET_TAG}" \
+            --work-dir "${WORK_DIR}" \
+            --github-output "${GITHUB_OUTPUT}"
+      - name: Verify Vendor Manifest
+        id: verify-manifest
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        env:
+          REPOSITORY: ${{ env.INPUT_NAMESPACE }}/${{ env.INPUT_REPOSITORY }}
+          PACKAGE_DIGEST: ${{ steps.package.outputs.digest }}
+          SQUASH_DIGEST: ${{ steps.squash.outputs.digest }}
+          IS_SQUASHED: ${{ matrix.preserve_base_layers == true && matrix.squash == true }}
+        run: |
+          set -euo pipefail
+          if [[ "${IS_SQUASHED}" == "true" ]]; then
+            final_digest="${SQUASH_DIGEST}"
+          else
+            final_digest="${PACKAGE_DIGEST}"
+          fi
+          if [[ -z "${final_digest}" ]]; then
+            echo "[ERROR] Missing final image digest for manifest verification." >&2
+            exit 1
+          fi
+          verify_cmd=(
+            python3 pack/vendor_image.py verify-manifest
+            --image "${REPOSITORY}@${final_digest}"
+            --github-output "${GITHUB_OUTPUT}"
+          )
+          if [[ "${IS_SQUASHED}" == "true" ]]; then
+            verify_cmd+=(--expected-layers 1)
+          fi
+          "${verify_cmd[@]}"
+      - name: Cleanup Vendor OCI Directories
+        if: ${{ always() && github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        env:
+          BASE_OCI_DIR: ${{ runner.temp }}/vendor-base-oci
+          BUILT_OCI_DIR: ${{ runner.temp }}/vendor-built-oci
+          SQUASH_WORK_DIR: ${{ runner.temp }}/vendor-squash-work
+        run: |
+          set -euo pipefail
+          rm -rf "${BASE_OCI_DIR}" "${BUILT_OCI_DIR}" "${SQUASH_WORK_DIR}"
       - name: Record Package Output
         if: ${{ github.event.inputs.dry_run == 'false' }}
         env:
           INPUT_CONTEXT: ${{ needs.expand-matrix.outputs.context }}
           PACKAGE_DIGEST: ${{ steps.package.outputs.digest }}
+          SQUASH_DIGEST: ${{ steps.squash.outputs.digest }}
+          IS_SQUASHED: ${{ matrix.preserve_base_layers == true && matrix.squash == true }}
           BUILD_JOB: ${{ matrix.platform_tag }}
           BUILD_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          if [[ "${IS_SQUASHED}" == "true" ]]; then
+            final_digest="${SQUASH_DIGEST}"
+          else
+            final_digest="${PACKAGE_DIGEST}"
+          fi
+          if [[ -z "${final_digest}" ]]; then
+            echo "[ERROR] Missing final image digest for build recording." >&2
+            exit 1
+          fi
           printf '%s\n' "$INPUT_CONTEXT" >"$RUNNER_TEMP/context.json"
           python3 pack/collect_dependencies.py record-build --context "$RUNNER_TEMP/context.json" \
             --mapping pack/dependencies.json --job "$BUILD_JOB" --attempt "$BUILD_ATTEMPT" \
-            --digest "$PACKAGE_DIGEST" --output "$RUNNER_TEMP/build.json"
+            --digest "$final_digest" --output "$RUNNER_TEMP/build.json"
       # Replace only this job's independent Package output before collecting.
       # An old receipt cannot validate against a replacement digest or attempt.
       - name: Upload Package Output

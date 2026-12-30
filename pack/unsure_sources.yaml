@@ -1,0 +1,147 @@
+# Declarative public vendor discovery catalog for Auto Sync Unsure.
+#
+# Security & policy invariants:
+# - Only publicly reachable HTTPS endpoints and anonymously pullable OCI images
+#   are permitted. Never add credential-gated registries or private URLs.
+# - Every extracted image reference must match its source's anchored
+#   allowed_image_regexes before any crane invocation.
+# - Proposal runs update only pack/matrix.yaml and prepared rows in
+#   docs/support-records.md; Pack owns image builds and catalog promotion.
+
+schema_version: 1
+
+defaults:
+  platform: "linux/amd64"
+  allow_prereleases: false
+  allow_model_specific_tags: false
+  http_timeout_seconds: 30
+  max_doc_bytes: 10485760       # 10 MiB cap for HTML, Markdown, and JSON responses
+  max_archive_bytes: 52428800   # 50 MiB cap for read-only PyPI sdist/wheel inspection
+  max_metadata_bytes: 1048576   # 1 MiB cap for extracted PKG-INFO / METADATA text
+  crane_timeout_seconds: 60
+
+sources:
+  # 1. T-Head PPU (HGGC) — Alibaba Cloud ZHENWU / Lingjun PPU release notes
+  - id: "hggc_aliyun_ppu"
+    backend: "hggc"
+    display_name: "T-Head HGGC (Alibaba Cloud Lingjun PPU)"
+    adapter: "hggc_aliyun_ppu"
+    services:
+      - "vllm"
+      - "sglang"
+    urls:
+      - "https://help.aliyun.com/en/document_detail/3180274.html"
+      - "https://help.aliyun.com/en/document_detail/3190717.html"
+      - "https://help.aliyun.com/en/document_detail/3190718.html"
+      - "https://help.aliyun.com/en/document_detail/3172891.html"
+    follow_links:
+      url_regex: "\\Ahttps://help\\.aliyun\\.com/(?:en|zh)/document_detail/[0-9]+\\.html\\Z"
+      title_regex: "(?i)\\b(?:vllm|sglang)\\b.*(?:release\\s*notes|image)"
+      max_child_pages: 12
+    allowed_image_regexes:
+      - "\\Aaccr-registry\\.cn-[a-z0-9-]+\\.cr\\.aliyuncs\\.com/acc/(?:vllm|sglang):[A-Za-z0-9._-]+\\Z"
+      - "\\Aegslingjun-registry\\.cn-[a-z0-9-]+\\.cr\\.aliyuncs\\.com/egslingjun/(?!scheduler:)[a-z0-9._/-]+:[A-Za-z0-9._-]+\\Z"
+    runtime_resolution:
+      env_keys:
+        - "HGGC_VERSION"
+        - "CUDA_SDK_VER"
+        - "CUDA_VERSION"
+      ppu_sdk_env_keys:
+        - "PPU_VERSION"
+        - "SAIL_PYPI_SDK_VERSION"
+      # Fail closed to blocked when an image introduces an unmapped PPU SDK major.minor
+      # without an explicit HGGC_VERSION / CUDA_SDK_VER in OCI config.
+      sdk_to_hggc_version:
+        "2.2": "13.0"
+    service_policies:
+      vllm:
+        overlay_verifier:
+          kind: "flytiger_pep503"
+          simple_index_url: "https://pkg.flytiger-eco.com/artifactory/api/pypi/pypi_index/simple/"
+          generic_base_url: "https://pkg.flytiger-eco.com/artifactory/pypi_generic/"
+          packages:
+            vllm_omni:
+              project: "vllm-omni"
+              dist_norm: "vllm_omni"
+              build_arg: "VLLM_OMNI_VERSION"
+              match_engine_public_version: true
+              # pack/hggc/Dockerfile.vllm asserts grep -q '^cache-dit==' on METADATA
+              # and replaces upstream cache-dit with the PPU cache-dit build.
+              require_metadata_dist_prefix: "cache-dit=="
+            cache_dit:
+              project: "cache-dit"
+              dist_norm: "cache_dit"
+              build_arg: "VLLM_CACHE_DIT_VERSION"
+              match_engine_public_version: false
+      sglang: {}
+
+  # 2. Hygon DTK — HYGON-AI/inference-cookbook-das public Docker images table
+  - id: "dtk_hygon_cookbook"
+    backend: "dtk"
+    display_name: "Hygon DTK (SourceFind Harbor)"
+    adapter: "dtk_cookbook_markdown"
+    services:
+      - "vllm"
+      - "sglang"
+    urls:
+      - "https://raw.githubusercontent.com/HYGON-AI/inference-cookbook-das/main/docs/model-deployment/docker_images.md"
+    reference_url: "https://github.com/HYGON-AI/inference-cookbook-das/blob/main/docs/model-deployment/docker_images.md"
+    allowed_image_regexes:
+      - "\\Aharbor\\.sourcefind\\.cn:5443/hcu/admin/base/(?:vllm|sglang):[A-Za-z0-9._-]+\\Z"
+    runtime_resolution:
+      env_keys:
+        - "DTK_VERSION"
+    service_policies:
+      vllm:
+        overlay_verifier:
+          kind: "dtk_lmcache_pypi"
+          pypi_index_url: null
+          required_packages:
+            - "lmcache"
+          block_when_unconfigured: true
+      sglang: {}
+
+  # 3. Moore Threads MUSA vLLM — MooreThreads/vllm-musa GitHub Releases
+  - id: "musa_vllm_github"
+    backend: "musa"
+    display_name: "Moore Threads MUSA vLLM"
+    adapter: "musa_github_releases"
+    services:
+      - "vllm"
+    urls:
+      - "https://api.github.com/repos/MooreThreads/vllm-musa/releases?per_page=10"
+    reference_url: "https://github.com/MooreThreads/vllm-musa/releases"
+    allowed_image_regexes:
+      - "\\Aregistry\\.mthreads\\.com/mcconline/inference/vllm/vllm-openai:v[0-9]+\\.[0-9]+\\.[0-9]+(?:\\.post[0-9]+)?\\Z"
+    runtime_resolution:
+      env_keys:
+        - "MUSA_VERSION"
+      label_keys:
+        - "com.mthreads.musa.version"
+        - "com.mthreads.musa.runtime"
+    service_policies:
+      vllm: {}
+
+  # 4. Moore Threads MUSA SGLang — MThreads SGLang-MUSA online release notes
+  - id: "musa_sglang_docs"
+    backend: "musa"
+    display_name: "Moore Threads MUSA SGLang"
+    adapter: "musa_sglang_docs"
+    services:
+      - "sglang"
+    urls:
+      - "https://docs.mthreads.com/sglang-musa/sglang-musa-doc-online/releasenotes"
+    allowed_cpu_platforms:
+      - "Intel/AMD"
+    rejected_cpu_platforms:
+      - "Hygon"
+    allowed_image_regexes:
+      - "\\Aregistry\\.mthreads\\.com/mcconline/(?:inference/)?sglang:v[0-9]+\\.[0-9]+\\.[0-9]+(?:\\.post[0-9]+)?-amd64-[a-z0-9]+-musa[0-9]+\\.[0-9]+(?:\\.[0-9]+)?\\Z"
+    runtime_resolution:
+      env_keys:
+        - "MUSA_VERSION"
+      label_keys:
+        - "com.mthreads.musa.version"
+        - "com.mthreads.musa.runtime"
+    service_policies:
+      sglang: {}

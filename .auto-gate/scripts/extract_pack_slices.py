@@ -27,9 +27,9 @@ except (
 ):  # pragma: no cover - stdlib fallback handles macOS/minimal Python
     yaml = None
 
-PACK_BACKENDS: frozenset[str] = frozenset(
-    {"cann", "corex", "cuda", "dtk", "hggc", "maca", "musa", "rocm"},
-)
+PRIMARY_BACKENDS: frozenset[str] = frozenset({"cann", "cuda", "rocm"})
+VENDOR_BACKENDS: frozenset[str] = frozenset({"dtk", "hggc", "musa"})
+AUTO_GATE_BACKENDS: frozenset[str] = PRIMARY_BACKENDS | VENDOR_BACKENDS
 AUTO_GATE_TARGETS: frozenset[str] = frozenset({"vllm", "sglang"})
 PATCH_SUBDIR_TO_TARGET: dict[str, str] = {
     "vllm": "vllm",
@@ -90,6 +90,9 @@ def parse_matrix_rules_fallback(source: str) -> list[dict[str, Any]]:
             if val == "":
                 current[key] = []
                 active_list_key = key
+            elif val == "[]":
+                current[key] = []
+                active_list_key = None
             else:
                 current[key] = _strip_yaml_scalar(val)
                 active_list_key = None
@@ -129,7 +132,7 @@ def rules_by_pair(rules: list[dict[str, Any]]) -> dict[tuple[str, str], list[str
     grouped: dict[tuple[str, str], list[str]] = {}
     for rule in rules:
         backend = str(rule.get("backend") or "").strip()
-        if backend not in PACK_BACKENDS:
+        if backend not in AUTO_GATE_BACKENDS:
             continue
         services = rule.get("services") or []
         if not isinstance(services, list):
@@ -215,13 +218,13 @@ def extract_slices(
         df_match = DOCKERFILE_PATH_RE.match(rel)
         if df_match is not None:
             backend, target = df_match.group(1), df_match.group(2)
-            if backend in PACK_BACKENDS and target in AUTO_GATE_TARGETS:
+            if backend in AUTO_GATE_BACKENDS and target in AUTO_GATE_TARGETS:
                 candidates.add((backend, target))
             continue
         patch_match = PATCH_PATH_RE.match(rel)
         if patch_match is not None:
             backend, subdir = patch_match.group(1), patch_match.group(2)
-            if backend in PACK_BACKENDS:
+            if backend in AUTO_GATE_BACKENDS:
                 for target in _infer_patch_targets(repo_root, backend, subdir):
                     candidates.add((backend, target))
 

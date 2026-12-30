@@ -2,20 +2,23 @@
 # Loopwright-managed runner syncs.
 #
 # Handled scope:
-# - Post-merge dispatch (`dispatch-pack`): same-repo `auto-sync/*` and
-#   `loopwright/repair/*` PRs merged into `main` that modify `pack/matrix.yaml`
-#   or `pack/{cuda,rocm,cann}/**`, for active `vllm` and `sglang` targets only.
+# - Post-merge dispatch (`dispatch-pack`): same-repo `auto-sync/*`,
+#   `auto-sync-unsure/*`, and `loopwright/repair/*` PRs merged into `main`
+#   that modify `pack/matrix.yaml` or
+#   `pack/{cuda,rocm,cann,hggc,dtk,musa}/**`, for active `vllm` and `sglang`
+#   targets only.
 # - Automated repair (`repair-pack`): `Pack` runs tagged with `loopwright_chain:`
 #   that complete with `failure`, `timed_out`, or `success`, plus authorized
 #   `workflow_dispatch` and `/auto-gate` PR comment triggers.
 #
 # Not handled (ignored or settled as blocked):
 # - `post_operation` Pack runs (mutating released images).
-# - `voxbox` and `mindie` targets, or backends outside `cuda`, `rocm`, and `cann`
-#   (`corex`, `dtk`, `hggc`, `maca`, `musa`).
-# - Regular human/business PRs or fork PRs (non-`auto-sync/*` / non-`loopwright/repair/*`).
+# - `voxbox` and `mindie` targets, or private/inactive backends (`corex`, `maca`).
+# - Regular human/business PRs or fork PRs (non-`auto-sync/*`,
+#   non-`auto-sync-unsure/*`, non-`loopwright/repair/*`).
 # - Manual `Pack` runs without `loopwright_chain:`.
-# - Failures in protected workflow/tooling files (such as `.github/**`).
+# - Failures in protected workflow/tooling files (such as `.github/**` or
+#   `pack/*.py`) or unfixable external vendor registry/PyPI errors.
 
 name: Auto Gate
 
@@ -71,6 +74,7 @@ jobs:
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.event.pull_request.head.ref, 'auto-sync/') ||
+       startsWith(github.event.pull_request.head.ref, 'auto-sync-unsure/') ||
        startsWith(github.event.pull_request.head.ref, 'loopwright/repair/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
