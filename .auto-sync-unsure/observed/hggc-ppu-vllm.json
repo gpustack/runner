@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "upstreamId": "hggc-ppu-vllm",
+  "kind": "http-page",
+  "canonicalSha256": "sha256:9832c23bd87967710b626f8b2078893e8d3a6cec675d5f43b03671d48575d0be",
+  "tokens": [
+    "DocsICP FilingConsole",
+    "Functional Features",
+    "Inference images",
+    "PPU image",
+    "ZHENWU PPU Cloud Service",
+    "vLLM image",
+    "vLLM image - ZHENWU PPU Cloud Service(ppu) - Alibaba Cloud Documentation Center",
+    "vLLM v0.33.0 Image Release Notes 2026.12",
+    "上一篇: Inference images",
+    "下一篇: vLLM v0.33.0 Image Release Notes 2026.12",
+    "更新时间: 2026-12-25 02:30:12",
+    "首页"
+  ],
+  "sourceUrl": "https://help.aliyun.com/en/document_detail/3190717.html"
+}

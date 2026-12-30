@@ -4,9 +4,9 @@
 # Passthrough over the upstream vendor image with SHA-256-verified static tini
 # and Python interpreter alignment.
 
-ARG MUSA_VERSION=4.3.2
-ARG SGLANG_VERSION=0.5.7
-ARG SGLANG_BASE_IMAGE=registry.mthreads.com/mcconline/inference/sglang:v0.5.2-ph1-4.3.2-kuae2.1-1201
+ARG MUSA_VERSION=4.3.8
+ARG SGLANG_VERSION=0.5.16
+ARG SGLANG_BASE_IMAGE=registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8@sha256:d32979f66bdceeaba738b2961553f37b0b3ca4006b4d9f02063b1358ffa62d6c
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 
