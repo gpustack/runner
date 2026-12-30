@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "upstreamId": "musa-sglang",
+  "kind": "http-page",
+  "canonicalSha256": "sha256:d13c87488b2ff60625fed9134856127e36beb2a7398bc4fd94a0b7a3a70a32e3",
+  "tokens": [
+    "DeepSeek-V4-Flash、V4-Flash-0731 | Hygon | registry.mthreads.com/mcconline/inference/sglang:dsv4-3.1-hygon-20260915",
+    "DeepSeek-V4-Flash、V4-Flash-0731 | Hygon | registry.mthreads.com/mcconline/sglang:v0.5.22-dsv4-6.3-hygon-ph1-musa4.3.8",
+    "DeepSeek-V4-Flash、V4-Flash-0731 | Intel/AMD | registry.mthreads.com/devtech/sglang-dsv4:3.1-20260907",
+    "DeepSeek-V4-Flash、V4-Flash-0731 | Intel/AMD | registry.mthreads.com/mcconline/sglang:v0.5.22-dsv4-6.3-amd64-ph1-musa4.3.8",
+    "GLM-5.1、5.2、5.3 | Hygon | registry.mthreads.com/mcconline/inference/sglang:glm5.2-2.3.0-hygon-20260915",
+    "GLM-5.1、5.2、5.3 | Hygon | registry.mthreads.com/mcconline/sglang:v0.5.13-glm5-2.3.0-hygon-ph1-musa4.3.5",
+    "GLM-5.1、5.2、5.3 | Intel/AMD | registry.mthreads.com/devtech/glm5.2:2.3.0-20260830",
+    "GLM-5.1、5.2、5.3 | Intel/AMD | registry.mthreads.com/mcconline/sglang:v0.5.13-glm5-2.3.0-amd64-ph1-musa4.3.5",
+    "Minimax-H3 | Hygon | registry.mthreads.com/mcconline/sglang:v0.5.14-minimaxh3-1.0.4-hygon-ph1-musa4.3.8",
+    "Minimax-H3 | Intel/AMD | registry.mthreads.com/mcconline/sglang:v0.5.14-minimaxh3-1.0.4-amd64-ph1-musa4.3.8",
+    "Qwen 系列、Minimax-M3、Kimi-K2.5/2.6 及其他模型 | Hygon | registry.mthreads.com/mcconline/inference/sglang:v0.5.12.post1-ph1-hygon-4.3.5-torch2.9.0-20260810-1700",
+    "Qwen 系列、Minimax-M3、Kimi-K2.5/2.6 及其他模型 | Intel/AMD | registry.mthreads.com/mcconline/inference/sglang:v0.5.12.post1-ph1-4.3.5-torch2.9.0-20260805",
+    "Qwen 系列、Minimax-M3、Kimi-K2.6、Gemma4、Wan2.2 | Hygon | registry.mthreads.com/mcconline/sglang:v0.5.16-hygon-ph1-musa4.3.8",
+    "Qwen 系列、Minimax-M3、Kimi-K2.6、Gemma4、Wan2.2 | Intel/AMD | registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8"
+  ],
+  "sourceUrl": "https://docs.mthreads.com/sglang-musa/sglang-musa-doc-online/releasenotes"
+}

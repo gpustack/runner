@@ -4,9 +4,9 @@
 # Passthrough over the upstream vendor image with SHA-256-verified static tini
 # and Python interpreter alignment.
 
-ARG MUSA_VERSION=4.1.0
-ARG VLLM_VERSION=0.9.2
-ARG VLLM_BASE_IMAGE=registry.mthreads.com/mcconline/vllm-musa-qy2-py310:v0.9.2-rc2
+ARG MUSA_VERSION=5.2.0
+ARG VLLM_VERSION=0.28.0
+ARG VLLM_BASE_IMAGE=registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.28.0@sha256:5c9c48d53febe7443e100c5554a1009f19294d6365a0dd97cfbe582a3203eac2
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 
@@ -90,8 +90,7 @@ ENV MUSA_HOME="/usr/local/musa" \
     MUSA_VERSION=${MUSA_VERSION} \
     VLLM_VERSION=${VLLM_VERSION} \
     RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1 \
-    RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES=1 \
-    VLLM_USE_V1=0
+    RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES=1
 
 ## MUSA Home
 

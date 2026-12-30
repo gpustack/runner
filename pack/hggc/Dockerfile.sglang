@@ -5,8 +5,8 @@
 # and Python interpreter alignment.
 
 ARG HGGC_VERSION=13.0
-ARG SGLANG_VERSION=0.5.23
-ARG SGLANG_BASE_IMAGE=ghcr.io/flytiger-eco/sglang-ppu-nightly:release-v0.5.23-20261123-cuda13.0.0-sdk2.2.1-ba98b34
+ARG SGLANG_VERSION=1.0.0
+ARG SGLANG_BASE_IMAGE=accr-registry.cn-wulanchabu.cr.aliyuncs.com/acc/sglang:v1.0.0-ppu2.2.2-20261220@sha256:45353a40e33cb777060b8b6d2cbaa33c0d878570f560bfd7497ac0f2f9d1771a
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 
