@@ -37,7 +37,7 @@ For external vendor builds (`hggc`, `dtk`, `musa`), classify the failure before 
 
 **Fixable (repair surgically within writable scope):**
 - Dockerfile syntax, shell logic, static `tini` helper stage wiring, or `python`/`python3` interpreter alignment (`SELECT_INTERPRETER`) bugs in `pack/{hggc,dtk,musa}/Dockerfile.{vllm,sglang}`.
-- Thin overlay script bugs (such as `hggc/vllm` OpenCV deduplication or patch invocation, or `dtk/vllm` `pip.conf` cleanup, `numpy==1.26.4`, or `nixl*` cleanup).
+- Thin overlay script bugs (such as `hggc/vllm` OpenCV deduplication or patch invocation, or `dtk/vllm` `pip.conf` cleanup).
 - Squash/rootfs edge cases fixable by adding `PACK_SQUASH=false` inside `args:` of the affected rule in `pack/matrix.yaml`. Never add new top-level keys to `pack/matrix.yaml`; only `PACK_PRESERVE_BASE_LAYERS` and `PACK_SQUASH` with lowercase `true` or `false` are valid `PACK_*` control args, and active vendor rules must never reference `-vanilla` tags.
 - Patch drift in `pack/{hggc,dtk,musa}/patches/**` when verifiable against the exact pinned upstream revision via `mcp__github__*` or `mcp__deepwiki__*`.
 

@@ -386,6 +386,154 @@ def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
     receipt = json.loads(receipt_lines[0])
     assert receipt["kind"] == "oci_image"
     assert receipt["pinned_image_ref"] == f"{sglang_ref}@{sglang_digest}"
+    assert "layer_audit" not in receipt  # keep JSONL receipt lean
+    assert "layer_audit" in ok_payload
+    assert ok_payload["layer_audit"]["compressed_size_bytes"] == 100
+
+
+def test_unsure_mcp_inspect_oci_image_layer_audit_and_secret_scrubbing(
+    tmp_path: Path,
+) -> None:
+    dtk_digest = "sha256:" + "d" * 64
+    dtk_ref = "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12"
+    large_layer_bytes = 6 * 1024**3
+    crane_bin = _write_fake_crane(
+        tmp_path,
+        {
+            dtk_ref: {
+                "digest": dtk_digest,
+                "manifest": {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                    "layers": [
+                        {
+                            "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+                            "size": large_layer_bytes,
+                            "digest": "sha256:" + "1" * 64,
+                        },
+                        {
+                            "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+                            "size": large_layer_bytes,
+                            "digest": "sha256:" + "2" * 64,
+                        },
+                    ],
+                },
+                "config": {
+                    "os": "linux",
+                    "architecture": "amd64",
+                    "config": {
+                        "Entrypoint": ["/usr/local/bin/hcu_image_info"],
+                        "Cmd": ["/bin/bash"],
+                        "WorkingDir": "/workspace",
+                        "Env": [
+                            "DTK_VERSION=26.10",
+                            "PYTHON_VERSION=3.12",
+                            "VLLM_USE_V1=1",
+                            "PIP_INDEX_URL=https://user:supersecret@mirror.internal/simple?token=abc123",
+                            "MY_API_TOKEN=ghp_1234567890abcdef1234567890",
+                        ],
+                        "Labels": {
+                            "org.opencontainers.image.title": "vllm-dtk",
+                            "BUILD_SECRET": "top-secret-label",
+                        },
+                    },
+                    "history": [
+                        {
+                            "created_by": "RUN pip install https://build:pass123@pkg.internal/vllm-0.28.1+dtk2610-cp312.whl vllm_omni-0.29.0rc1+dtk2610-py3-none-any.whl",
+                        },
+                        {
+                            "created_by": "RUN pip install lmcache==0.5.6+dtk2610 nixl==1.3.0+dtk2610 numpy==2.1.0 --token secret_cli_tok && rm -f /etc/pip.conf",
+                        },
+                        {
+                            "created_by": "RUN curl -H 'Authorization: Bearer mybearer99999999' https://api.internal/info?api_key=leakme",
+                        },
+                    ],
+                },
+            },
+        },
+    )
+    evidence_dir = tmp_path / "evidence"
+    req = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "inspect_oci_image",
+            "arguments": {
+                "backend": "dtk",
+                "service": "vllm",
+                "image_ref": dtk_ref,
+            },
+        },
+    }
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(MCP_SCRIPT_PATH),
+            "--sources",
+            str(REPO_ROOT / "pack" / "unsure_sources.yaml"),
+            "--crane-bin",
+            str(crane_bin),
+            "--evidence-dir",
+            str(evidence_dir),
+        ],
+        input=json.dumps(req) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    resp = json.loads(proc.stdout.strip())
+    payload = json.loads(resp["result"]["content"][0]["text"])
+    assert payload["status"] == "ok"
+    audit = payload["layer_audit"]
+    expected_gib = 12.0
+    assert audit["compressed_size_gib"] == expected_gib
+    assert audit["entrypoint"] == ["/usr/local/bin/hcu_image_info"]
+    assert audit["working_dir"] == "/workspace"
+
+    signals = audit["detected_base_signals"]
+    assert signals["has_tini"] is False
+    assert signals["has_vllm_omni"] is True
+    assert signals["has_lmcache"] is True
+    assert signals["has_nixl"] is True
+    assert signals["has_pip_conf_mention"] is True
+    assert signals["vllm_use_v1_env"] == "1"
+
+    hints = set(audit["bundled_package_hints"])
+    assert "vllm==0.28.1+dtk2610" in hints
+    assert "vllm-omni==0.29.0rc1+dtk2610" in hints
+    assert "lmcache==0.5.6+dtk2610" in hints
+    assert "nixl==1.3.0+dtk2610" in hints
+    assert "numpy==2.1.0" in hints
+
+    warnings = set(audit["audit_warnings"])
+    assert "custom_base_entrypoint:/usr/local/bin/hcu_image_info" in warnings
+    assert "base_missing_tini" in warnings
+    assert "large_base_image:2_layers_12.0GiB" in warnings
+    assert "base_mentions_vllm_omni" in warnings
+    assert "base_mentions_lmcache" in warnings
+    assert "base_mentions_nixl" in warnings
+    assert "base_mentions_pip_conf_or_index" in warnings
+    assert "base_sets_VLLM_USE_V1=1" in warnings
+
+    # Secret keys and embedded credentials/tokens must never leak into audit output.
+    serialized_audit = json.dumps(audit)
+    assert "MY_API_TOKEN" not in audit["relevant_env"]
+    for secret in (
+        "supersecret",
+        "abc123",
+        "ghp_1234567890abcdef1234567890",
+        "pass123",
+        "secret_cli_tok",
+        "mybearer99999999",
+        "leakme",
+        "top-secret-label",
+    ):
+        assert secret not in serialized_audit, (
+            f"secret leaked into layer_audit: {secret}"
+        )
 
 
 def test_unsure_mcp_flytiger_overlay_and_receipt(tmp_path: Path) -> None:

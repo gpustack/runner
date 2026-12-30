@@ -2239,6 +2239,203 @@ class CraneResult:
     layer_count: int
     foreign_layer_count: int
     url_layer_count: int
+    compressed_size_bytes: int = 0
+    layer_sizes: tuple[int, ...] = ()
+    entrypoint: tuple[str, ...] = ()
+    cmd: tuple[str, ...] = ()
+    working_dir: str = ""
+    history_commands: tuple[str, ...] = ()
+
+
+AUDIT_SECRET_ENV_KEY_RE = re.compile(
+    r"(?:TOKEN|SECRET|PASS(?:WORD)?|API_?KEY|PRIVATE_?KEY|AUTH|CREDENTIAL|COOKIE|SESSION)",
+    re.IGNORECASE,
+)
+AUDIT_SAFE_ENV_PREFIXES: tuple[str, ...] = (
+    "DTK_",
+    "MUSA_",
+    "PPU_",
+    "HGGC_",
+    "CUDA_",
+    "PYTHON",
+    "VLLM_",
+    "SGLANG_",
+    "TORCH_",
+    "ROCM_",
+    "HIP_",
+    "PIP_",
+    "RAY_",
+    "NCCL_",
+    "SAFETENSORS_",
+    "HF_",
+    "CONDA_",
+    "VIRTUAL_ENV",
+)
+AUDIT_SAFE_ENV_EXACT: frozenset[str] = frozenset({"PATH", "LD_LIBRARY_PATH"})
+AUDIT_URL_CREDENTIALS_RE = re.compile(r"(https?://)([^/\s@:]+:[^/\s@]+)@")
+AUDIT_URL_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:token|key|secret|password|sig|signature|auth|access_token|api_key)=)[^&\s'\"]+",
+    re.IGNORECASE,
+)
+AUDIT_INLINE_SECRET_RE = re.compile(
+    r"((?:--(?:token|password|api-key|secret|auth)[=\s]+)|(?:\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)=))[^\s'\";]+",
+    re.IGNORECASE,
+)
+AUDIT_BEARER_RE = re.compile(
+    r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}",
+    re.IGNORECASE,
+)
+AUDIT_KNOWN_TOKEN_RE = re.compile(
+    r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|sk)-[A-Za-z0-9_-]{8,}\b",
+)
+AUDIT_BUNDLED_PKG_HINT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?P<pkg>vllm[-_]omni|vllm[-_]hcu|vllm[-_]musa|vllm|sglang|cache[-_]dit|"
+    r"lmcache|nixl(?:[-_]cu(?:12|13))?|mooncake[-_]transfer[-_]engine|"
+    r"fastsafetensors|flash[-_]attn|flash[-_]mla|torch|triton|numpy|"
+    r"opencv[-_]python(?:[-_]headless)?|transformers|diffusers|ray)"
+    r"(?:==|-)v?(?P<ver>[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:(?:a|b|rc|\.post|\.dev)[0-9]+)?(?:\+[A-Za-z0-9._]+)?)",
+    re.IGNORECASE,
+)
+MAX_AUDIT_HISTORY_TAIL = 16
+MAX_AUDIT_TEXT_CHARS = 200
+MAX_AUDIT_PKG_HINTS = 32
+AUDIT_LARGE_IMAGE_GIB = 10.0
+AUDIT_LARGE_LAYER_COUNT = 25
+
+
+def _sanitize_audit_text(text: str, *, max_chars: int = MAX_AUDIT_TEXT_CHARS) -> str:
+    collapsed = re.sub(r"\s+", " ", text).strip()
+    collapsed = AUDIT_URL_CREDENTIALS_RE.sub(r"\1<redacted>@", collapsed)
+    collapsed = AUDIT_URL_QUERY_SECRET_RE.sub(r"\1<redacted>", collapsed)
+    collapsed = AUDIT_INLINE_SECRET_RE.sub(r"\1<redacted>", collapsed)
+    collapsed = AUDIT_BEARER_RE.sub(r"\1 <redacted>", collapsed)
+    collapsed = AUDIT_KNOWN_TOKEN_RE.sub("<redacted>", collapsed)
+    if len(collapsed) > max_chars:
+        return collapsed[: max_chars - 3] + "..."
+    return collapsed
+
+
+def build_layer_audit(crane_res: CraneResult) -> dict[str, Any]:
+    """Derive bounded, secret-scrubbed OCI layer/config audit metadata for recipe review."""
+    compressed_bytes = max(0, int(crane_res.compressed_size_bytes))
+    compressed_gib = round(compressed_bytes / (1024**3), 2)
+    largest_layers_mib = [
+        round(size / (1024**2), 1)
+        for size in sorted(crane_res.layer_sizes, reverse=True)[:3]
+    ]
+
+    entrypoint = [_sanitize_audit_text(tok) for tok in crane_res.entrypoint]
+    cmd = [_sanitize_audit_text(tok) for tok in crane_res.cmd]
+    working_dir = _sanitize_audit_text(crane_res.working_dir)
+
+    relevant_env: dict[str, str] = {}
+    for key in sorted(crane_res.env_map):
+        if AUDIT_SECRET_ENV_KEY_RE.search(key):
+            continue
+        if key in AUDIT_SAFE_ENV_EXACT or key.startswith(AUDIT_SAFE_ENV_PREFIXES):
+            relevant_env[key] = _sanitize_audit_text(crane_res.env_map[key])
+
+    sanitized_history = [
+        _sanitize_audit_text(entry)
+        for entry in crane_res.history_commands
+        if entry.strip()
+    ]
+    history_tail = sanitized_history[-MAX_AUDIT_HISTORY_TAIL:]
+
+    history_blob = "\n".join(sanitized_history)
+    env_label_blob = "\n".join(
+        [
+            crane_res.image_ref,
+            *(f"{k}={v}" for k, v in relevant_env.items()),
+            *(
+                f"{k}={_sanitize_audit_text(v)}"
+                for k, v in sorted(crane_res.labels_map.items())
+                if not AUDIT_SECRET_ENV_KEY_RE.search(k)
+            ),
+        ],
+    )
+    combined_blob = f"{env_label_blob}\n{history_blob}"
+
+    has_tini = any("tini" in tok.lower() for tok in (*entrypoint, *cmd)) or bool(
+        re.search(r"\btini\b", history_blob, re.IGNORECASE),
+    )
+    has_vllm_omni = bool(re.search(r"\bvllm[-_]omni\b", combined_blob, re.IGNORECASE))
+    has_lmcache = bool(re.search(r"\blmcache\b", combined_blob, re.IGNORECASE))
+    has_nixl = bool(
+        re.search(r"\bnixl(?:[-_]cu(?:12|13)|[-_]ep)?\b", combined_blob, re.IGNORECASE),
+    )
+    has_cache_dit = bool(re.search(r"\bcache[-_]dit\b", combined_blob, re.IGNORECASE))
+    has_pip_conf_mention = bool(
+        re.search(r"pip\.conf", history_blob, re.IGNORECASE),
+    ) or any(
+        k in crane_res.env_map
+        for k in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CONFIG_FILE")
+    )
+    vllm_use_v1_env = crane_res.env_map.get("VLLM_USE_V1")
+
+    pkg_hints: set[str] = set()
+    for match in AUDIT_BUNDLED_PKG_HINT_RE.finditer(combined_blob):
+        pkg = match.group("pkg").lower().replace("_", "-")
+        ver = match.group("ver")
+        pkg_hints.add(f"{pkg}=={ver}")
+    bundled_package_hints = sorted(pkg_hints)[:MAX_AUDIT_PKG_HINTS]
+
+    warnings: list[str] = []
+    if entrypoint and not any("tini" in tok.lower() for tok in entrypoint):
+        warnings.append(f"custom_base_entrypoint:{' '.join(entrypoint[:4])}")
+    if not has_tini:
+        warnings.append("base_missing_tini")
+    if (
+        compressed_gib >= AUDIT_LARGE_IMAGE_GIB
+        or crane_res.layer_count >= AUDIT_LARGE_LAYER_COUNT
+    ):
+        warnings.append(
+            f"large_base_image:{crane_res.layer_count}_layers_{compressed_gib}GiB",
+        )
+    if crane_res.foreign_layer_count > 0 or crane_res.url_layer_count > 0:
+        warnings.append(
+            f"foreign_or_url_layers:{crane_res.foreign_layer_count}_foreign_{crane_res.url_layer_count}_url",
+        )
+    if has_vllm_omni:
+        warnings.append("base_mentions_vllm_omni")
+    if has_lmcache:
+        warnings.append("base_mentions_lmcache")
+    if has_nixl:
+        warnings.append("base_mentions_nixl")
+    if has_cache_dit:
+        warnings.append("base_mentions_cache_dit")
+    if has_pip_conf_mention:
+        warnings.append("base_mentions_pip_conf_or_index")
+    if re.search(r"/vllm[-_]omni:", crane_res.image_ref, re.IGNORECASE):
+        warnings.append("plugin_named_base_tag_verify_inner_vllm_version")
+    if vllm_use_v1_env is not None:
+        warnings.append(
+            f"base_sets_VLLM_USE_V1={_sanitize_audit_text(vllm_use_v1_env)}",
+        )
+
+    return {
+        "layer_count": crane_res.layer_count,
+        "compressed_size_bytes": compressed_bytes,
+        "compressed_size_gib": compressed_gib,
+        "largest_layers_mib": largest_layers_mib,
+        "entrypoint": entrypoint,
+        "cmd": cmd,
+        "working_dir": working_dir,
+        "relevant_env": relevant_env,
+        "detected_base_signals": {
+            "has_tini": has_tini,
+            "has_vllm_omni": has_vllm_omni,
+            "has_lmcache": has_lmcache,
+            "has_nixl": has_nixl,
+            "has_cache_dit": has_cache_dit,
+            "has_pip_conf_mention": has_pip_conf_mention,
+            "vllm_use_v1_env": vllm_use_v1_env,
+        },
+        "bundled_package_hints": bundled_package_hints,
+        "audit_warnings": warnings,
+        "history_tail": history_tail,
+    }
 
 
 def _canonicalize_platform(os_name: str, arch: str, variant: str = "") -> str:
@@ -2400,6 +2597,15 @@ class CraneVerifier:
                 )
 
             layer_count = len(layers)
+            layer_sizes = tuple(
+                int(layer["size"])
+                for layer in layers
+                if isinstance(layer, dict)
+                and isinstance(layer.get("size"), int)
+                and not isinstance(layer.get("size"), bool)
+                and layer["size"] >= 0
+            )
+            compressed_size_bytes = sum(layer_sizes)
             foreign_count = sum(
                 1
                 for layer in layers
@@ -2466,6 +2672,21 @@ class CraneVerifier:
             labels_map = {
                 str(k): str(v) for k, v in (cfg_inner.get("Labels") or {}).items()
             }
+            entrypoint = tuple(
+                item
+                for item in (cfg_inner.get("Entrypoint") or [])
+                if isinstance(item, str)
+            )
+            cmd = tuple(
+                item for item in (cfg_inner.get("Cmd") or []) if isinstance(item, str)
+            )
+            working_dir = str(cfg_inner.get("WorkingDir") or "")
+            history_commands = tuple(
+                str(entry.get("created_by") or "")
+                for entry in (cfg_obj.get("history") or [])
+                if isinstance(entry, dict)
+                and str(entry.get("created_by") or "").strip()
+            )
 
             pinned = f"{_strip_digest_from_ref(image_ref)}@{digest}"
             return (
@@ -2484,6 +2705,12 @@ class CraneVerifier:
                     layer_count=layer_count,
                     foreign_layer_count=foreign_count,
                     url_layer_count=url_count,
+                    compressed_size_bytes=compressed_size_bytes,
+                    layer_sizes=layer_sizes,
+                    entrypoint=entrypoint,
+                    cmd=cmd,
+                    working_dir=working_dir,
+                    history_commands=history_commands,
                 ),
             )
 

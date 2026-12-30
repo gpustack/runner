@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # Thin vendor runner for Hygon DTK vLLM.
-# Adds SHA-256-verified static tini, Python interpreter alignment, pip.conf cleanup,
-# NumPy 1.x ABI pin, and CUDA-only NIXL EP cleanup.
+# Adds SHA-256-verified static tini, Python interpreter alignment, and vendor
+# pip.conf cleanup while preserving preinstalled DTK wheels verbatim.
 
 ARG DTK_VERSION=26.04
 ARG VLLM_VERSION=0.18.1
@@ -86,79 +86,17 @@ EOF
 
 RUN <<EOF
     # Overlay
+    # Drop internal-only vendor pip configs if present without mutating
+    # preinstalled DTK wheels (native numpy, nixl, lmcache, vllm-omni).
     python3 -B - <<'PYEOF'
 import os
-import subprocess
-import sys
 from pathlib import Path
 
-
-def run_cmd(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if check and proc.returncode != 0:
-        if proc.stdout:
-            sys.stdout.write(proc.stdout)
-        if proc.stderr:
-            sys.stderr.write(proc.stderr)
-        raise SystemExit(proc.returncode)
-    return proc
-
-
-# Drop internal-only pip configs shipped by vendor bases so pip uses official PyPI.
 root_prefix = Path(os.environ.get("PIP_CONF_ROOT", "/"))
 for rel in ("root/.pip/pip.conf", "etc/pip.conf"):
     conf = root_prefix / rel
     if conf.exists() or conf.is_symlink():
         conf.unlink()
-
-# Restore NumPy 1.x ABI compatibility for the prebuilt DTK Torch build.
-run_cmd(
-    [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--no-cache-dir",
-        "--no-deps",
-        "numpy==1.26.4",
-    ],
-)
-run_cmd(
-    [
-        sys.executable,
-        "-B",
-        "-c",
-        'import numpy; assert numpy.__version__ == "1.26.4", f"expected numpy 1.26.4, got {numpy.__version__}"',
-    ],
-)
-
-# Remove CUDA-only NIXL EP packages so vLLM selects its non-NIXL path on Hygon DCU.
-run_cmd(
-    [
-        sys.executable,
-        "-m",
-        "pip",
-        "uninstall",
-        "-y",
-        "nixl",
-        "nixl-cu12",
-        "nixl-cu13",
-    ],
-    check=False,
-)
-run_cmd(
-    [
-        sys.executable,
-        "-B",
-        "-c",
-        (
-            "import importlib.util; "
-            "mods = ('nixl_ep', 'nixl_ep_cu12', 'nixl_ep_cu13'); "
-            "found = [m for m in mods if importlib.util.find_spec(m) is not None]; "
-            "assert not found, f'NIXL EP modules remain discoverable: {found}'"
-        ),
-    ],
-)
 PYEOF
 EOF
 

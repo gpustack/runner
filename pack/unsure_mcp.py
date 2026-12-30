@@ -87,7 +87,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "Validate a vendor OCI image reference against pack/unsure_sources.yaml "
             "allowlists (banning -vanilla and private registries), inspect it "
             "anonymously via crane for linux/amd64, resolve canonical runtime/SDK/Python "
-            "versions, and record a verified host receipt."
+            "versions, return sanitized OCI layer/config/history audit metadata for "
+            "Dockerfile compatibility review, and record a verified host receipt."
         ),
         "inputSchema": {
             "type": "object",
@@ -408,7 +409,8 @@ class UnsureMcpServer:
                 "env_keys_present": sorted(crane_res.env_map),
             }
 
-        result = {
+        layer_audit = SYNC.build_layer_audit(crane_res)
+        receipt = {
             "status": "ok",
             "backend": backend,
             "service": service,
@@ -424,9 +426,12 @@ class UnsureMcpServer:
             "layer_count": crane_res.layer_count,
             "foreign_layer_count": crane_res.foreign_layer_count,
             "url_layer_count": crane_res.url_layer_count,
+            "compressed_size_bytes": layer_audit["compressed_size_bytes"],
+            "compressed_size_gib": layer_audit["compressed_size_gib"],
+            "audit_warnings": layer_audit["audit_warnings"],
         }
-        self._record_receipt({"kind": "oci_image", **result})
-        return result
+        self._record_receipt({"kind": "oci_image", **receipt})
+        return {**receipt, "layer_audit": layer_audit}
 
     def _tool_verify_flytiger_overlay(self, args: dict[str, Any]) -> dict[str, Any]:
         source = self._source_by_pair.get(("hggc", "vllm"))

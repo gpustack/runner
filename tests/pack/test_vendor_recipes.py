@@ -1091,15 +1091,15 @@ def test_hggc_vllm_patch_step_rejects_traversal_and_truncated_hunks(
 
 
 # ---------------------------------------------------------------------------
-# 5. dtk/vllm thin overlay (pip.conf cleanup, numpy 1.x pin, nixl cleanup)
+# 5. dtk/vllm thin overlay (pip.conf cleanup only; zero pip mutations)
 # ---------------------------------------------------------------------------
 
 
 def _run_dtk_overlay(
     tmp_path: Path,
     *,
-    keep_nixl_on_uninstall: bool = False,
-) -> tuple[subprocess.CompletedProcess[str], Path, dict, list[list[str]]]:
+    seed_pip_confs: bool = True,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path, list[list[str]]]:
     script = extract_run_heredoc(_recipe_path("dtk", "vllm"), "## Overlay")
     site_dir = tmp_path / "site-packages"
     site_dir.mkdir(parents=True, exist_ok=True)
@@ -1108,31 +1108,34 @@ def _run_dtk_overlay(
     log_file = tmp_path / "pip_log.json"
     _install_fake_pip_module(fake_pkg_root, state_file, log_file)
 
-    # Seed incompatible NumPy 2.x and CUDA-only NIXL EP modules.
+    # Seed preinstalled DTK 26.10 native NumPy 2.x and NIXL modules that must survive untouched.
     (site_dir / "numpy").mkdir(parents=True, exist_ok=True)
     (site_dir / "numpy" / "__init__.py").write_text(
         '__version__ = "2.1.0"\n',
         encoding="utf-8",
     )
-    for mod in ("nixl_ep", "nixl_ep_cu12", "nixl_ep_cu13"):
-        (site_dir / mod).mkdir(parents=True, exist_ok=True)
-        (site_dir / mod / "__init__.py").write_text("", encoding="utf-8")
+    (site_dir / "nixl").mkdir(parents=True, exist_ok=True)
+    (site_dir / "nixl" / "__init__.py").write_text(
+        '__version__ = "1.3.0+dtk2610"\n',
+        encoding="utf-8",
+    )
 
-    # Seed vendor internal pip.conf files under fake root.
+    # Optionally seed vendor internal pip.conf files under fake root.
     pip_conf_root = tmp_path / "rootfs"
-    for rel in ("root/.pip/pip.conf", "etc/pip.conf"):
-        conf_path = pip_conf_root / rel
-        conf_path.parent.mkdir(parents=True, exist_ok=True)
-        conf_path.write_text(
-            "[global]\nindex-url = http://internal.local/simple\n",
-            encoding="utf-8",
-        )
+    pip_conf_root.mkdir(parents=True, exist_ok=True)
+    if seed_pip_confs:
+        for rel in ("root/.pip/pip.conf", "etc/pip.conf"):
+            conf_path = pip_conf_root / rel
+            conf_path.parent.mkdir(parents=True, exist_ok=True)
+            conf_path.write_text(
+                "[global]\nindex-url = http://internal.local/simple\n",
+                encoding="utf-8",
+            )
 
     state_file.write_text(
         json.dumps(
             {
                 "site_packages": str(site_dir),
-                "keep_nixl_on_uninstall": keep_nixl_on_uninstall,
                 "packages": {
                     "numpy": {
                         "name": "numpy",
@@ -1141,17 +1144,7 @@ def _run_dtk_overlay(
                     },
                     "nixl": {
                         "name": "nixl",
-                        "version": "0.1.0",
-                        "location": str(site_dir),
-                    },
-                    "nixl-cu12": {
-                        "name": "nixl-cu12",
-                        "version": "0.1.0",
-                        "location": str(site_dir),
-                    },
-                    "nixl-cu13": {
-                        "name": "nixl-cu13",
-                        "version": "0.1.0",
+                        "version": "1.3.0+dtk2610",
                         "location": str(site_dir),
                     },
                 },
@@ -1162,7 +1155,7 @@ def _run_dtk_overlay(
 
     bin_dir = _make_minimal_posix_bin(tmp_path, include_python3=True)
     traps = tmp_path / "traps"
-    _install_forbidden_tool_traps(traps)
+    _install_forbidden_tool_traps(traps, extra=("pip", "curl"))
 
     result = subprocess.run(
         ["/bin/bash", "-eo", "pipefail", "-c", script],
@@ -1177,30 +1170,40 @@ def _run_dtk_overlay(
         text=True,
         check=False,
     )
-    final_state = json.loads(state_file.read_text(encoding="utf-8"))
     pip_log = (
         json.loads(log_file.read_text(encoding="utf-8")) if log_file.exists() else []
     )
-    return result, pip_conf_root, final_state, pip_log
+    return result, pip_conf_root, site_dir, pip_log
 
 
-def test_dtk_vllm_overlay_cleans_pip_conf_pins_numpy_and_removes_nixl(
+def test_dtk_vllm_overlay_cleans_pip_conf_without_mutating_preinstalled_packages(
     tmp_path: Path,
 ) -> None:
-    result, pip_conf_root, state, pip_log = _run_dtk_overlay(tmp_path)
+    result, pip_conf_root, site_dir, pip_log = _run_dtk_overlay(
+        tmp_path,
+        seed_pip_confs=True,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FORBIDDEN_TOOL:" not in result.stderr
     assert not (pip_conf_root / "root/.pip/pip.conf").exists()
     assert not (pip_conf_root / "etc/pip.conf").exists()
-    assert "lmcache" not in state["packages"]
-    assert not any(any(arg.startswith("lmcache") for arg in call) for call in pip_log)
-    assert state["packages"]["numpy"]["version"] == "1.26.4"
-    assert not any(k.startswith("nixl") for k in state["packages"])
+    assert pip_log == []
+    assert "2.1.0" in (site_dir / "numpy" / "__init__.py").read_text(encoding="utf-8")
+    assert "1.3.0+dtk2610" in (site_dir / "nixl" / "__init__.py").read_text(
+        encoding="utf-8",
+    )
 
 
-def test_dtk_vllm_overlay_fails_closed_on_remaining_nixl(tmp_path: Path) -> None:
-    result, _, _, _ = _run_dtk_overlay(tmp_path, keep_nixl_on_uninstall=True)
-    assert result.returncode != 0
+def test_dtk_vllm_overlay_is_noop_when_pip_conf_absent(tmp_path: Path) -> None:
+    result, pip_conf_root, _, pip_log = _run_dtk_overlay(
+        tmp_path,
+        seed_pip_confs=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FORBIDDEN_TOOL:" not in result.stderr
+    assert not (pip_conf_root / "root/.pip/pip.conf").exists()
+    assert not (pip_conf_root / "etc/pip.conf").exists()
+    assert pip_log == []
 
 
 # ---------------------------------------------------------------------------

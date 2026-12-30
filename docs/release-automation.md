@@ -143,7 +143,8 @@ Sunday at 13:37 UTC (staggered 30 minutes after `Auto Sync`), by manual
     `pack/unsure_mcp.py` + `pack/sync_unsure.py` + `pack/unsure_sources.yaml`).
     `vendor_verify` exposes three read-only, allowlist-guarded tools:
     `probe_vendor_sources`, `inspect_oci_image` (anonymous `crane` with empty
-    `DOCKER_CONFIG` and anchored `allowed_image_regexes`, banning `-vanilla`), and
+    `DOCKER_CONFIG`, anchored `allowed_image_regexes` banning `-vanilla`, and
+    sanitized OCI layer/config/history audit metadata for recipe review), and
     `verify_flytiger_overlay` (two-tier read-only PEP 503 + wheel/sdist METADATA check
     for `hggc/vllm` `vllm-omni` and `cache-dit`). Each passing call appends a host-owned
     JSONL receipt to `UNSURE_MCP_EVIDENCE_DIR/verified.jsonl`.
