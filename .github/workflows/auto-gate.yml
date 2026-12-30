@@ -41,7 +41,7 @@ on:
         description: 'Runner profile, which profile to use for the repair runner.'
         required: false
         type: choice
-        default: 'normal'
+        default: '4x'
         options:
           - normal
           - 4x
@@ -76,7 +76,7 @@ jobs:
       (startsWith(github.event.pull_request.head.ref, 'auto-sync/') ||
        startsWith(github.event.pull_request.head.ref, 'auto-sync-unsure/') ||
        startsWith(github.event.pull_request.head.ref, 'loopwright/repair/'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.AUTOSYNC_RUNNER || 'ubuntu-24.04-4x' }}
     timeout-minutes: 15
     concurrency:
       group: ${{ github.repository }}-auto-gate-dispatch-${{ github.event.pull_request.number }}
@@ -130,7 +130,7 @@ jobs:
        github.event.comment.user.type != 'Bot' &&
        startsWith(github.event.comment.body, '/auto-gate') &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-    runs-on: ${{ inputs.runner_profile && inputs.runner_profile != 'normal' && format('ubuntu-24.04-{0}', inputs.runner_profile) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner_profile == 'normal' && 'ubuntu-24.04' || (inputs.runner_profile && format('ubuntu-24.04-{0}', inputs.runner_profile)) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04-4x' }}
     timeout-minutes: 100
     concurrency:
       group: ${{ github.repository }}-auto-gate-repair

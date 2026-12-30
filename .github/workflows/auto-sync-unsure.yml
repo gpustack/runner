@@ -14,6 +14,15 @@ on:
     - cron: "37 13 * * 0"
   workflow_dispatch:
     inputs:
+      runner_profile:
+        description: "Runner profile, which profile to use for the runner."
+        required: false
+        type: choice
+        default: "4x"
+        options:
+          - normal
+          - 4x
+          - 8x
       backend:
         description: "Vendor backend to discover (default: all)"
         required: false
@@ -49,7 +58,7 @@ jobs:
     if: >-
       github.repository == 'gpustack/runner' &&
       github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner_profile == 'normal' && 'ubuntu-24.04' || (inputs.runner_profile && format('ubuntu-24.04-{0}', inputs.runner_profile)) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04-4x' }}
     timeout-minutes: 30
     concurrency:
       group: ${{ github.repository }}-auto-sync-unsure-${{ matrix.backend }}

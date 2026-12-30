@@ -4228,11 +4228,11 @@ def _process_pair(
     ordered = sorted(
         parsed_candidates,
         key=lambda c: (
-            c.priority,
             _safe_version(c.engine_version),
             _safe_version(c.runtime_hint),
             _safe_version(c.ppu_sdk_hint),
             c.date_hint,
+            c.priority,
             c.image_ref,
         ),
         reverse=True,

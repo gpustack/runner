@@ -3005,3 +3005,109 @@ sys.exit(1)
     assert f"allow_pr={expected_allow_pr}\n" in gh_out.read_text(encoding="utf-8")
     if expected_warning is not None:
         assert expected_warning in res.stdout + res.stderr
+
+
+def test_newer_code_block_candidate_outranks_older_table_candidate(
+    tmp_path: Path,
+) -> None:
+    """Version ordering must precede extraction-source priority so newer code-block releases win."""
+    mod = _load_sync_module()
+    repo = _setup_repo_copy(tmp_path)
+    routes = _build_happy_routes()
+
+    # Older 0.5.17 appears inside a structured table (priority=2), while newer 1.0.0
+    # appears in a code block without an Image address table (priority=1).
+    routes["/en/document_detail/3172891.html"] = (
+        200,
+        {"Content-Type": "text/html"},
+        (
+            b"<html><head><title>SGLang v0.5.17 image release notes</title></head><body>"
+            b"<table><tr><th>Image type</th><th>Image address</th></tr>"
+            b"<tr><td>Inference</td><td><code>"
+            b"egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun/"
+            b"inference-xpu-pytorch-opt:v0.5.17_8ee0e46bd4_20261019_195235"
+            b"</code></td></tr></table>"
+            b'<a href="/en/document_detail/3189671.html">'
+            b"SGLang v1.0.0 Image Release Notes 2026.12</a>"
+            b"</body></html>"
+        ),
+    )
+    routes["/en/document_detail/3189671.html"] = (
+        200,
+        {"Content-Type": "text/html"},
+        (
+            b"<html><head><title>SGLang v1.0.0 Image Release Notes 2026.12</title></head><body>"
+            b"<pre><code>accr-registry.cn-wulanchabu.cr.aliyuncs.com/acc/"
+            b"sglang:v1.0.0-ppu2.2.2-20261220</code></pre>"
+            b"</body></html>"
+        ),
+    )
+    routes["/en/document_detail/3180274.html"] = (
+        200,
+        {"Content-Type": "text/html"},
+        (
+            b"<html><head><title>PPU Images</title></head><body>"
+            b'<a href="/en/document_detail/3172891.html">SGLang v0.5.17 image release notes</a>'
+            b'<a href="/en/document_detail/3189671.html">SGLang v1.0.0 Image Release Notes 2026.12</a>'
+            b"</body></html>"
+        ),
+    )
+    routes["/en/document_detail/3190717.html"] = (
+        200,
+        {"Content-Type": "text/html"},
+        b"<html><head><title>vLLM index</title></head><body></body></html>",
+    )
+    routes["/en/document_detail/3190718.html"] = (
+        200,
+        {"Content-Type": "text/html"},
+        b"<html><head><title>SGLang index</title></head><body></body></html>",
+    )
+
+    images = _happy_crane_images()
+    sglang_digest = "sha256:" + "d" * 64
+    images[
+        "accr-registry.cn-wulanchabu.cr.aliyuncs.com/acc/sglang:v1.0.0-ppu2.2.2-20261220"
+    ] = {
+        "digest": sglang_digest,
+        "manifest": {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+            "layers": [
+                {
+                    "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+                    "size": 123,
+                    "digest": "sha256:" + "e" * 64,
+                },
+            ],
+        },
+        "config": {
+            "os": "linux",
+            "architecture": "amd64",
+            "config": {
+                "Env": [
+                    "PPU_VERSION=2.2.2",
+                    "PYTHON_VERSION=3.12",
+                ],
+                "Labels": {},
+            },
+        },
+    }
+    crane_bin = _FakeCraneConfig(images).write_executable(tmp_path)
+    with _RouterServer(routes) as srv:
+        sources_path = _rewrite_sources_to_server(tmp_path, srv.base_url)
+        exit_code, report, _ = mod.run_sync(
+            sources_path=sources_path,
+            repo_root=repo,
+            backend="hggc",
+            dry_run=True,
+            crane_bin=str(crane_bin),
+            url_policy=mod.UrlPolicy(allow_loopback_http=True),
+        )
+    assert exit_code == 0
+    outcomes = {(item["backend"], item["service"]): item for item in report["items"]}
+    assert outcomes[("hggc", "sglang")]["status"] == "proposed"
+    assert outcomes[("hggc", "sglang")]["engine_version"] == "1.0.0"
+    assert (
+        outcomes[("hggc", "sglang")]["image_ref"]
+        == f"accr-registry.cn-wulanchabu.cr.aliyuncs.com/acc/sglang:v1.0.0-ppu2.2.2-20261220@{sglang_digest}"
+    )
