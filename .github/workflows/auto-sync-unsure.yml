@@ -131,7 +131,6 @@ jobs:
           fi
 
       - name: Setup bubblewrap and validator dependencies
-        if: ${{ !inputs.dry-run }}
         env:
           ALLOW_USERNS_SYSCTL: ${{ vars.AUTOSYNC_ALLOW_USERNS_SYSCTL }}
         run: |
@@ -227,9 +226,13 @@ jobs:
       - name: Prepare host verification evidence directory
         run: |
           set -euo pipefail
-          evidence_dir="${RUNNER_TEMP}/unsure-evidence"
-          rm -rf "${evidence_dir}"
-          mkdir -p "${evidence_dir}"
+          # Place host-written MCP receipts under /usr so Linux bwrap exposes them
+          # read-only (--ro-bind /usr /usr) to both the author sandbox (preventing
+          # forgery) and command.v1 verification checks without privileged mounts.
+          evidence_dir="/usr/local/share/gpustack-unsure-evidence"
+          sudo rm -rf "${evidence_dir}"
+          sudo mkdir -p "${evidence_dir}"
+          sudo chown "$(id -u):$(id -g)" "${evidence_dir}"
           chmod 0755 "${evidence_dir}"
 
       - name: Run Loopwright Auto Sync Unsure
@@ -254,11 +257,20 @@ jobs:
         env:
           LOOPWRIGHT_PROVIDER_TOKEN: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_CODEREVIEW_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_RUNNER_AUTOSYNC_LLM_AUTH_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UNSURE_MCP_EVIDENCE_DIR: ${{ runner.temp }}/unsure-evidence
-          UNSURE_CHECK_EVIDENCE_DIR: ${{ runner.temp }}/unsure-evidence
+          UNSURE_MCP_EVIDENCE_DIR: /usr/local/share/gpustack-unsure-evidence
+          UNSURE_CHECK_EVIDENCE_DIR: /usr/local/share/gpustack-unsure-evidence
           VENDOR_BACKEND_SCOPE: ${{ inputs.backend || 'all' }}
           PACK_RUN_URL: ${{ inputs.pack-run-url }}
           PYTHON_BIN: /usr/bin/python3
+
+      - name: Stage verification evidence for diagnostics
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f /usr/local/share/gpustack-unsure-evidence/verified.jsonl ]]; then
+            mkdir -p "${RUNNER_TEMP}/loopwright-unsure-runs"
+            cp /usr/local/share/gpustack-unsure-evidence/verified.jsonl "${RUNNER_TEMP}/loopwright-unsure-runs/verified.jsonl"
+          fi
 
       - name: Upload diagnostics
         if: always()
@@ -266,7 +278,7 @@ jobs:
         with:
           name: auto-sync-unsure-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/unsure-evidence/verified.jsonl
+            ${{ runner.temp }}/loopwright-unsure-runs/verified.jsonl
             ${{ runner.temp }}/loopwright-unsure-runs/**/run.json
             ${{ runner.temp }}/loopwright-unsure-runs/**/memory-publication.json
             ${{ runner.temp }}/loopwright-unsure-runs/**/artifacts/**/*.json

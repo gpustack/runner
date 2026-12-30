@@ -247,6 +247,19 @@ def test_taskpack_manifest_digests_and_env_disjointness() -> None:
     )
     assert ".auto-sync-unsure/**" in ag_tp["spec"]["scope"]["protected"]
 
+    # Workflow contract: bubblewrap must run during dry-run (web.fetch checks bwrap)
+    # and host verification receipts must live under /usr (ro-bound into bwrap).
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "auto-sync-unsure.yml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    steps = {step["name"]: step for step in wf["jobs"]["sync"]["steps"]}
+    assert "if" not in steps["Setup bubblewrap and validator dependencies"]
+    lw_env = steps["Run Loopwright Auto Sync Unsure"]["env"]
+    assert lw_env["UNSURE_MCP_EVIDENCE_DIR"] == lw_env["UNSURE_CHECK_EVIDENCE_DIR"]
+    assert lw_env["UNSURE_CHECK_EVIDENCE_DIR"].startswith("/usr/")
+
 
 def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
     sglang_digest = "sha256:" + "a" * 64
