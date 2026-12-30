@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "summary": "Initial Loopwright Auto Sync Unsure baseline matching the current checked-in vendor rules in pack/matrix.yaml across hggc, dtk, and musa.",
+  "summary": "Advanced hggc/sglang to SGLang 1.0.0 (runtime 13.0, digest-pinned Aliyun accr-registry image on PPU SDK 2.2.2), musa/vllm to vLLM 0.28.0 on the new MUSA 5.2 runtime line, and musa/sglang to SGLang 0.5.16 on MUSA 4.3.8, each with host-verified inspect_oci_image receipts; hggc/vllm stays unchanged because upstream still ships vLLM 0.33.0 on the already-published 13.0 identity (the v0.33.0-ppu2.2.2-20261224 image is a PPU SDK patch refresh and verify_flytiger_overlay found no ppu2.2.2-aligned overlay anyway); both dtk subscriptions are blocked (harbor.sourcefind.cn:5443 TCP timeout on digest inspection, and verify_dtk_lmcache settled blocked because no public DTK_PYPI_INDEX is configured).",
   "versions": {
     "hggc-vllm": "0.33.0",
-    "hggc-sglang": "0.5.23",
-    "dtk-vllm": "0.18.1",
-    "dtk-sglang": "0.5.10rc0",
-    "musa-vllm": "v0.9.2",
-    "musa-sglang": "0.5.7"
+    "hggc-sglang": "1.0.0",
+    "dtk-vllm": "0.28.1",
+    "dtk-sglang": "0.5.18",
+    "musa-vllm": "v0.28.0",
+    "musa-sglang": "0.5.16"
   },
   "subscriptions": {
     "hggc/vllm": {
@@ -17,46 +17,48 @@
       "engine_version": "0.33.0",
       "python_version": "3.12",
       "base_image": "ghcr.io/flytiger-eco/vllm-ppu-nightly:v0.33.0-20261123-cuda13.0.0-sdk2.2.1-c550c70",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "reason": "Newest PPU vLLM release is still engine 0.33.0 (v0.33.0-ppu2.2.2-20261224 is only a PPU SDK 2.2.2 patch refresh on runtime 13.0), and (hggc, 13.0, vllm, 0.33.0) is already published in gpustack_runner/runner.py.json, so the subscription settles unchanged without re-pinning the same runner identity; verify_flytiger_overlay additionally settled blocked for the 2.2.2 line (no aligned vllm-omni; only 0.33.0+v0.1.0.ppu2.2.1 is listed, matching the checked-in ppu2.2.1 overlay pins) and for the checked-in 2.2.1 pins (Tier-2 prebuilt wheel metadata missing), so no overlay refresh is possible and the checked-in base image, ppu2.2.1 overlay pins, and both patches are retained as-is.",
       "overlay_args": {},
       "patches": [
         {
           "path": "pack/hggc/patches/vllm_omni/001_wrong_patch.patch",
           "disposition": "retain",
-          "reason": "Baseline thin PPU vLLM patch."
+          "reason": "Thin PPU vLLM overlay patch for the unchanged vllm_omni recipe; hggc/vllm is not re-pinned this cycle."
         },
         {
           "path": "pack/hggc/patches/ray/0001-restore-split-container-driver-fallback.patch",
           "disposition": "retain",
-          "reason": "Baseline thin PPU Ray split-container fallback patch."
+          "reason": "Thin PPU Ray split-container fallback patch for the unchanged hggc/vllm recipe; no release or PACK_RUN_URL requires adaptation."
         }
       ],
       "sources": [
-        "https://help.aliyun.com/en/document_detail/3190717.html"
+        "https://help.aliyun.com/en/document_detail/3190717.html",
+        "https://help.aliyun.com/en/document_detail/3190697.html"
       ]
     },
     "hggc/sglang": {
-      "status": "unchanged",
+      "status": "ready",
       "runtime": "13.0",
       "original_backend_version": "13.0",
-      "engine_version": "0.5.23",
+      "engine_version": "1.0.0",
       "python_version": "3.12",
-      "base_image": "ghcr.io/flytiger-eco/sglang-ppu-nightly:release-v0.5.23-20261123-cuda13.0.0-sdk2.2.1-ba98b34",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "base_image": "accr-registry.cn-wulanchabu.cr.aliyuncs.com/acc/sglang:v1.0.0-ppu2.2.2-20261220@sha256:45353a40e33cb777060b8b6d2cbaa33c0d878570f560bfd7497ac0f2f9d1771a",
+      "reason": "Aliyun Lingjun PPU release notes advanced SGLang to 1.0.0 (image v1.0.0-ppu2.2.2-20261220, SGLang 1.0.0+0.1.0, PPU SDK 2.2.2-eda543, CUDA 13.0.0, Python 3.12); inspect_oci_image verified the linux/amd64 manifest, pinned the digest, and resolved runtime 13.0 / HGGC 13.0, so the rule advances from the published 0.5.23 with no overlay args because pack/hggc/Dockerfile.sglang is a thin passthrough.",
       "overlay_args": {},
       "patches": [],
       "sources": [
-        "https://help.aliyun.com/en/document_detail/3190718.html"
+        "https://help.aliyun.com/en/document_detail/3190718.html",
+        "https://help.aliyun.com/en/document_detail/3189671.html"
       ]
     },
     "dtk/vllm": {
-      "status": "unchanged",
-      "runtime": "26.04",
-      "original_backend_version": "26.04",
-      "engine_version": "0.18.1",
-      "python_version": "3.10",
-      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "status": "blocked",
+      "runtime": null,
+      "original_backend_version": null,
+      "engine_version": null,
+      "python_version": null,
+      "base_image": null,
+      "reason": "verify_dtk_lmcache settled blocked (reason_code unconfigured_dtk_pypi_index: dtk/vllm requires a configured public DTK_PYPI_INDEX to verify lmcache compatibility, blocked for human pin confirmation), and inspect_oci_image of the newest cookbook candidate harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12 failed with registry_unreachable (dial tcp 183.66.124.238:5443: i/o timeout / crane timed out after 60s), so no digest pin or overlay args are proposed and the checked-in 0.18.1/dtk26.04 rule stays untouched while dtk/sglang is evaluated independently.",
       "overlay_args": {},
       "patches": [],
       "sources": [
@@ -64,13 +66,13 @@
       ]
     },
     "dtk/sglang": {
-      "status": "unchanged",
-      "runtime": "26.04",
-      "original_backend_version": "26.04",
-      "engine_version": "0.5.10rc0",
-      "python_version": "3.10",
-      "base_image": "harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.10rc0-ubuntu22.04-dtk26.04-py3.10",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "status": "blocked",
+      "runtime": null,
+      "original_backend_version": null,
+      "engine_version": null,
+      "python_version": null,
+      "base_image": null,
+      "reason": "inspect_oci_image of the newest cookbook mainline candidate harbor.sourcefind.cn:5443/hcu/admin/base/sglang:0.5.18-ubuntu22.04-dtk26041-py3.10 failed twice with registry_unreachable (dial tcp 183.66.124.238:5443: i/o timeout, then command timed out after 60.0s), so no linux/amd64 digest could be pinned for the 0.5.18/dtk26.04.1 candidate and the subscription stays blocked at the checked-in 0.5.10rc0 rule pending a reachable registry.",
       "overlay_args": {},
       "patches": [],
       "sources": [
@@ -78,27 +80,28 @@
       ]
     },
     "musa/vllm": {
-      "status": "unchanged",
-      "runtime": "4.1",
-      "original_backend_version": "4.1.0",
-      "engine_version": "0.9.2",
+      "status": "ready",
+      "runtime": "5.2",
+      "original_backend_version": "5.2.0",
+      "engine_version": "0.28.0",
       "python_version": "3.10",
-      "base_image": "registry.mthreads.com/mcconline/vllm-musa-qy2-py310:v0.9.2-rc2",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "base_image": "registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.28.0@sha256:5c9c48d53febe7443e100c5554a1009f19294d6365a0dd97cfbe582a3203eac2",
+      "reason": "MooreThreads/vllm-musa stable release v0.28.0 (published 2026-11-03, non-draft, non-prerelease) publishes registry.mthreads.com/mcconline/inference/vllm/vllm-openai:v0.28.0 aligned with upstream vLLM 0.28.0 (Python 3.10, PyTorch 2.11.0.post2+musa5.2.0, vllm-musa package 0.1.28); inspect_oci_image verified the linux/amd64 manifest, pinned the digest, and resolved the new MUSA 5.2 runtime line, which advances independently of the published musa4.1-vllm0.9.2 runner.",
       "overlay_args": {},
       "patches": [],
       "sources": [
-        "https://github.com/MooreThreads/vllm-musa/releases"
+        "https://github.com/MooreThreads/vllm-musa/releases",
+        "https://github.com/MooreThreads/vllm-musa/releases/tag/v0.28.0"
       ]
     },
     "musa/sglang": {
-      "status": "unchanged",
+      "status": "ready",
       "runtime": "4.3",
-      "original_backend_version": "4.3.2",
-      "engine_version": "0.5.7",
+      "original_backend_version": "4.3.8",
+      "engine_version": "0.5.16",
       "python_version": "3.10",
-      "base_image": "registry.mthreads.com/mcconline/inference/sglang:v0.5.2-ph1-4.3.2-kuae2.1-1201",
-      "reason": "Baseline seed from checked-in pack/matrix.yaml prior to Loopwright Auto Sync Unsure runs.",
+      "base_image": "registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8@sha256:d32979f66bdceeaba738b2961553f37b0b3ca4006b4d9f02063b1358ffa62d6c",
+      "reason": "MThreads SGLang-MUSA online release notes advanced the mainline Intel/AMD image to registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8 (SGLang 0.5.16 aligned with community SGLang v0.5.16, MUSA 4.3.8, Python 3.10) while Hygon CPU rows and model-specific side tags (glm5, dsv4, minimaxh3) were rejected; inspect_oci_image verified the linux/amd64 manifest, pinned the digest, and resolved runtime 4.3, advancing from the published 0.5.7 on the same 4.3 line.",
       "overlay_args": {},
       "patches": [],
       "sources": [
