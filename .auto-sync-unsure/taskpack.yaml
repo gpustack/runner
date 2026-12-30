@@ -1,0 +1,184 @@
+apiVersion: loopwright.dev/v1alpha1
+kind: Taskpack
+metadata:
+  name: auto-sync-unsure
+spec:
+  goal:
+    candidate: Discover and verify public external vendor GPUStack Runner releases across hggc/vllm, hggc/sglang, dtk/vllm, dtk/sglang, musa/vllm, and musa/sglang using read-only web, GitHub, and vendor-verify MCP tools, update writable vendor recipes, pack/matrix.yaml, docs/support-records.md, and .auto-sync-unsure/proposal.json, and pass all deterministic candidate checks.
+    noChange: Confirm subscribed external vendor GPUStack Runner sources match the current catalog and support records with no eligible release advancement and settle cleanly as no_change.
+  execution:
+    mode: strict
+    digests:
+      pinDigests: true
+      lockfile: .auto-sync-unsure/digests.lock.json
+  sandbox:
+    preferredBackends:
+      - linux-bwrap
+      - macos-seatbelt
+    networkMode: none
+  scope:
+    writable:
+      - .auto-sync-unsure/proposal.json
+      - pack/matrix.yaml
+      - pack/hggc/**
+      - pack/dtk/**
+      - pack/musa/**
+      - docs/support-records.md
+      - docs/supported-runners.md
+      - README.md
+    protected:
+      - .claude/**
+      - AGENTS.md
+      - .auto-sync/**
+      - .auto-gate/**
+      - .github/**
+      - gpustack_runner/**
+      - pack/*.py
+      - pack/*.sh
+      - pack/unsure_sources.yaml
+      - pack/dependencies.json
+      - pack/prereleases.yaml
+      - pack/.post_operation/**
+      - pack/cuda/**
+      - pack/rocm/**
+      - pack/cann/**
+      - pack/corex/**
+      - pack/maca/**
+      - pack/shared/**
+  instructions:
+    - .auto-sync-unsure/instructions.md
+  upstreams:
+    - id: musa-vllm
+      kind: github-release
+      source: MooreThreads/vllm-musa
+      watchedPaths: []
+      allowPrerelease: false
+    - id: dtk-cookbook
+      kind: git-file
+      source: HYGON-AI/inference-cookbook-das
+      ref: main
+      filePath: docs/model-deployment/docker_images.md
+      watchedPaths: []
+    - id: hggc-ppu-index
+      kind: http-page
+      source: https://help.aliyun.com/en/document_detail/3180274.html
+      extract:
+        mode: html-text
+      watchedPaths: []
+    - id: hggc-ppu-vllm
+      kind: http-page
+      source: https://help.aliyun.com/en/document_detail/3190717.html
+      extract:
+        mode: html-text
+      watchedPaths: []
+    - id: hggc-ppu-sglang
+      kind: http-page
+      source: https://help.aliyun.com/en/document_detail/3190718.html
+      extract:
+        mode: html-text
+      watchedPaths: []
+    - id: musa-sglang
+      kind: http-page
+      source: https://docs.mthreads.com/sglang-musa/sglang-musa-doc-online/releasenotes
+      extract:
+        mode: html-table
+      watchedPaths: []
+  proposal:
+    path: .auto-sync-unsure/proposal.json
+    requiredFields:
+      - schema_version
+      - summary
+      - subscriptions
+    schemaVersion: 1
+  verification:
+    localChecks:
+      - id: unsure-proposal-json
+        implementation: json-artifact.v1
+      - id: unsure-scope-guard
+        implementation: scope.v1
+      - id: unsure-static-checks
+        implementation: command.v1
+        parameters:
+          script: .auto-sync-unsure/checks/validate_unsure_candidate.sh
+          timeoutSeconds: 300
+          allowReadOnlyGitHubToken: false
+          env:
+            - UNSURE_CHECK_EVIDENCE_DIR
+            - VENDOR_BACKEND_SCOPE
+            - PACK_RUN_URL
+            - PYTHON_BIN
+    externalGates: []
+  web:
+    fetch:
+      enabled: true
+      allowedDomains:
+        - help.aliyun.com
+        - docs.mthreads.com
+        - pkg.flytiger-eco.com
+        - raw.githubusercontent.com
+      maxBytes: 1048576
+      maxCallsPerRun: 48
+      timeoutSeconds: 30
+  mcp:
+    servers:
+      - id: github
+        transport: stdio
+        command: github-mcp-server
+        args:
+          - stdio
+          - --read-only
+          - --toolsets
+          - repos,pull_requests,issues
+        envFrom:
+          GITHUB_PERSONAL_ACCESS_TOKEN: GITHUB_TOKEN
+        readOnly: true
+        timeoutSeconds: 60
+      - id: vendor_verify
+        transport: stdio
+        command: gpustack-unsure-mcp
+        envFrom:
+          UNSURE_EVIDENCE_DIR: UNSURE_MCP_EVIDENCE_DIR
+          GITHUB_TOKEN: GITHUB_TOKEN
+        readOnly: true
+        timeoutSeconds: 120
+  limits:
+    wallTimeSeconds: 5400
+    totalTokens: 20000000
+    maxOutputTokens: 65536
+    maxModelCalls: 192
+    maxAttempts: 5
+    toolTimeoutSeconds: 300
+    commandTimeoutSeconds: 300
+  publication:
+    mode: pull_request
+    targetBranch: main
+    headBranchPrefix: auto-sync-unsure/
+    titleTemplate: "feat(pack): sync external vendor runner releases"
+  baselineAlignment:
+    policy: extract-context
+  memory:
+    directory: .auto-sync-unsure/memory
+    apply: inline-with-candidate
+    onNoModelBudget: deterministic-observations-only
+  triggers:
+    schedule: true
+    workflowDispatch: true
+    releasePublished: false
+    commentCommands:
+      - retry
+      - revise
+      - status
+    commentPrefixes:
+      - /auto-sync-unsure
+  models:
+    - provider: zai-coding-cn
+      id: glm-5.3
+      thinking: low
+      samplingParams:
+        temperature: 0.4
+        top_p: 0.9
+      apiKeyEnv: LOOPWRIGHT_PROVIDER_TOKEN
+  output:
+    formats:
+      - json
+      - github-step-summary

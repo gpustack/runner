@@ -1764,19 +1764,18 @@ def test_auto_sync_unsure_workflow_passes_lint_and_security_contract() -> None:
     wf = yaml.safe_load(wf_text)
     assert wf["name"] == "Auto Sync Unsure"
     assert wf["permissions"] == {"contents": "read", "pull-requests": "read"}
-    steps = wf["jobs"]["discover"]["steps"]
+    steps = wf["jobs"]["sync"]["steps"]
     uses_list = [s.get("uses") for s in steps if "uses" in s]
     assert "actions/checkout@v7" in uses_list
-    assert "./.github/actions/install-crane" in uses_list
-    assert "actions/create-github-app-token@v3" in uses_list
-    assert "peter-evans/create-pull-request@v8" in uses_list
+    assert "gpustack/loopwright@main" in uses_list
     assert "actions/upload-artifact@v7" in uses_list
 
-    pr_step = next(
-        s for s in steps if s.get("uses") == "peter-evans/create-pull-request@v8"
-    )
-    assert pr_step["with"]["branch"] == "auto-sync-unsure/${{ matrix.backend }}"
-    assert "body-path" in pr_step["with"]
+    lw_step = next(s for s in steps if s.get("uses") == "gpustack/loopwright@main")
+    assert lw_step["with"]["taskpack-path"] == ".auto-sync-unsure/taskpack.yaml"
+    assert lw_step["with"]["allow-privileged-execution"] == "false"
+    assert lw_step["with"]["allow-workflow-writes"] == "false"
+    assert "UNSURE_MCP_EVIDENCE_DIR" in lw_step["env"]
+    assert "UNSURE_CHECK_EVIDENCE_DIR" in lw_step["env"]
 
     lint_cmd = [sys.executable, "-B", str(LINT_WORKFLOWS_PATH), str(WORKFLOW_PATH)]
     if shutil.which("actionlint") and shutil.which("shellcheck"):
@@ -2938,73 +2937,21 @@ def test_f7_dtk_lmcache_gate_https_loopback_positive_and_negative(
     )
 
 
-@pytest.mark.parametrize(
-    "ls_remote_rc,log_authors,expected_allow_pr,expected_warning",
-    [
-        ("2", "", "true", None),
-        ("0", "Alice Developer\nrenovate[bot]", "false", "human review commits"),
-        ("0", "renovate[bot]\nGitHub Actions", "true", None),
-        ("128", "", "false", "git ls-remote exit 128"),
-    ],
-)
-def test_f8_workflow_branch_guard_handles_ls_remote_exit_codes(
-    tmp_path: Path,
-    ls_remote_rc: str,
-    log_authors: str,
-    expected_allow_pr: str,
-    expected_warning: str | None,
-) -> None:
+def test_f8_workflow_issue_comment_trigger_and_ref_guard() -> None:
     wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    steps = wf["jobs"]["discover"]["steps"]
-    guard_step = next(s for s in steps if s.get("id") == "branch_guard")
-    script = guard_step["run"]
+    job = wf["jobs"]["sync"]
+    cond = str(job["if"])
+    assert "/auto-sync-unsure" in cond
+    assert "OWNER" in cond
+    assert "MEMBER" in cond
+    assert "COLLABORATOR" in cond
+    assert "user.type != 'Bot'" in cond
 
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    authors_file = tmp_path / "authors.txt"
-    authors_file.write_text(log_authors, encoding="utf-8")
-    fake_git = fake_bin / "git"
-    fake_git.write_text(
-        f"""#!{sys.executable}
-import os, pathlib, sys
-args = sys.argv[1:]
-while args and args[0] == "-c":
-    args = args[2:]
-cmd = args[0] if args else ""
-if cmd == "ls-remote":
-    sys.exit(int(os.environ["FAKE_LS_REMOTE_RC"]))
-if cmd == "fetch":
-    sys.exit(0)
-if cmd == "log":
-    text = pathlib.Path({str(authors_file)!r}).read_text(encoding="utf-8")
-    if text:
-        print(text)
-    sys.exit(0)
-sys.exit(1)
-""",
-        encoding="utf-8",
-    )
-    fake_git.chmod(0o755)
-    gh_out = tmp_path / "github_output.txt"
-
-    res = subprocess.run(
-        ["bash", "-c", script],  # noqa: S607
-        env={
-            **os.environ,
-            "PATH": f"{fake_bin}:{os.environ['PATH']}",
-            "PR_BRANCH": "auto-sync-unsure/hggc",
-            "FORCE_OVERWRITE": "false",
-            "GITHUB_OUTPUT": str(gh_out),
-            "FAKE_LS_REMOTE_RC": ls_remote_rc,
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr + res.stdout
-    assert f"allow_pr={expected_allow_pr}\n" in gh_out.read_text(encoding="utf-8")
-    if expected_warning is not None:
-        assert expected_warning in res.stdout + res.stderr
+    step_names = [s.get("name") for s in job["steps"]]
+    assert "Verify main ref" in step_names
+    assert "Fetch PR head" in step_names
+    assert "Setup bubblewrap and validator dependencies" in step_names
+    assert "Setup research tools and vendor-verify MCP" in step_names
 
 
 def test_newer_code_block_candidate_outranks_older_table_candidate(

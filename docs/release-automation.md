@@ -115,44 +115,50 @@ When `PACK_RUN_URL` is set, inspect the failed run, map failures to their subscr
 
 ## Auto Sync Unsure
 
-`.github/workflows/auto-sync-unsure.yml` (`Auto Sync Unsure`) runs independently of primary
-offline `Auto Sync` to track public external vendor releases for `hggc`, `dtk`, and `musa`.
-It runs weekly on Sunday at 13:37 UTC (staggered 30 minutes after `Auto Sync`) or via manual
-`workflow_dispatch` with optional `backend` (`all`, `hggc`, `dtk`, `musa`), `dry-run`, and `force`
-inputs.
+`.github/workflows/auto-sync-unsure.yml` (`Auto Sync Unsure`) runs a Loopwright Taskpack
+(`.auto-sync-unsure/taskpack.yaml`) under `mode: strict` and Linux `bubblewrap` network
+isolation (`sandbox.networkMode: none`) to discover and verify public external vendor
+releases for `hggc`, `dtk`, and `musa` (`hggc/vllm`, `hggc/sglang`, `dtk/vllm`,
+`dtk/sglang`, `musa/vllm`, and `musa/sglang`). It runs on `ubuntu-24.04-4x` weekly on
+Sunday at 13:37 UTC (staggered 30 minutes after `Auto Sync`), by manual
+`workflow_dispatch` (with optional `runner_profile`, `backend`, `dry-run`, `force`, and
+`pack-run-url` inputs), or via `/auto-sync-unsure` comments on an open pull request.
 
-- **Public-only and zero Docker Hub credentials**: `Auto Sync Unsure` holds no `CI_DOCKERHUB_PASSWORD`
-  and never pushes images to Docker Hub. HTTP fetches (`pack/sync_unsure.py`) enforce HTTPS-only,
-  SSRF-safe, size-capped `UrlPolicy` bounds.
-- **Declarative source catalog (`pack/unsure_sources.yaml`)**:
-  - **T-Head PPU (`hggc_aliyun_ppu`)**: scrapes Alibaba Cloud Lingjun PPU release notes with
-    bounded 2-level child-page following, allows only `accr-registry` and `egslingjun-registry`
-    references (excluding `scheduler:`), resolves `HGGC_VERSION` from OCI env or `sdk_to_hggc_version`
-    (failing closed to `blocked` on unmapped PPU SDK lines), and runs a read-only two-tier
-    `flytiger_pep503` verifier for `hggc/vllm` against `https://pkg.flytiger-eco.com/artifactory/api/pypi/pypi_index/simple/`
-    and `https://pkg.flytiger-eco.com/artifactory/pypi_generic/`. It parses PEP 503 HTML and
-    inspects wheel `METADATA` / sdist `PKG-INFO` in memory (`vllm-omni` matching both public
-    engine version and `ppu<sdk>`, plus aligned `cache-dit`) without ever invoking `pip` or
-    executing `setup.py`.
-  - **Hygon DTK (`dtk_hygon_cookbook`)**: parses `HYGON-AI/inference-cookbook-das`
-    `docs/model-deployment/docker_images.md` for `harbor.sourcefind.cn:5443/hcu/admin/base/{vllm,sglang}`.
-    When `dtk/vllm` lacks a configured `pypi_index_url` (`DTK_PYPI_INDEX`) to verify `lmcache`,
-    `dtk/vllm` settles as `blocked` for human pin confirmation while `dtk/sglang` proceeds
-    independently.
-  - **Moore Threads MUSA vLLM (`musa_vllm_github`)**: reads `MooreThreads/vllm-musa` GitHub
-    Releases for `registry.mthreads.com/mcconline/inference/vllm/vllm-openai` images.
-  - **Moore Threads MUSA SGLang (`musa_sglang_docs`)**: parses MThreads SGLang-MUSA online
-    release notes and filters strictly to `Intel/AMD` CPU platform rows, rejecting `Hygon` CPU
-    rows and skipping model-specific side tags by default.
-- **Verification, deduplication, and PR publication**: every candidate must match its source's
-  anchored `allowed_image_regexes`, must not use retired `-vanilla` tags, and must pass
-  anonymous `crane` verification (`manifest`, `digest`, and `config --platform linux/amd64` with
-  an empty temporary `DOCKER_CONFIG`). `pack/sync_unsure.py` checks `docs/support-records.md`
-  (`major.minor` `Runtime`), `docs/supported-runners.md`, and `gpustack_runner/runner.py.json`,
-  skips patch-only runtime bumps that collide on an already-published `(backend, major.minor, service, engine)`
-  tag, updates only `pack/matrix.yaml` and `prepared` rows in `docs/support-records.md`, and
-  opens per-backend `auto-sync-unsure/<backend>` PRs (skipping branch updates if non-bot human
-  commits exist unless `force=true`).
+- **Public-only and zero Docker Hub credentials**: `Auto Sync Unsure` holds no
+  `CI_DOCKERHUB_PASSWORD` and never pushes images to Docker Hub. Its control plane lives
+  under `.auto-sync-unsure/` (`taskpack.yaml`, `instructions.md`, `proposal.json`,
+  `digests.lock.json`, `checks/`, and `memory/`).
+- **Loopwright upstreams, `spec.web.fetch`, and read-only MCP verification**:
+  - `spec.upstreams[]` tracks `MooreThreads/vllm-musa` (`github-release`),
+    `HYGON-AI/inference-cookbook-das` `docs/model-deployment/docker_images.md` (`git-file`),
+    Alibaba Cloud Lingjun PPU pages (`http-page` `html-text`), and MThreads SGLang-MUSA
+    release notes (`http-page` `html-table`), storing host-owned canonical snapshots under
+    protected `.auto-sync-unsure/observed/*.json`.
+  - `spec.web.fetch` exposes Loopwright's SSRF-pinned, prompt-injection-wrapped
+    `mcp__web__fetch` tool restricted to `help.aliyun.com`, `docs.mthreads.com`,
+    `pkg.flytiger-eco.com`, and `raw.githubusercontent.com` so the model reads live vendor
+    prose and survives page-layout shifts.
+  - `spec.mcp.servers[]` connects `github` (`github-mcp-server --read-only`) and
+    `vendor_verify` (`gpustack-unsure-mcp`, installed outside the checkout from
+    `pack/unsure_mcp.py` + `pack/sync_unsure.py` + `pack/unsure_sources.yaml`).
+    `vendor_verify` exposes four read-only, allowlist-guarded tools:
+    `probe_vendor_sources`, `inspect_oci_image` (anonymous `crane` with empty
+    `DOCKER_CONFIG` and anchored `allowed_image_regexes`, banning `-vanilla`),
+    `verify_flytiger_overlay` (two-tier read-only PEP 503 + wheel/sdist METADATA check
+    for `hggc/vllm` `vllm-omni` and `cache-dit`), and `verify_dtk_lmcache` (read-only
+    `DTK_PYPI_INDEX` gate, settling `dtk/vllm` as `blocked` when unconfigured while
+    letting `dtk/sglang` proceed independently). Each passing call appends a host-owned
+    JSONL receipt to `UNSURE_MCP_EVIDENCE_DIR/verified.jsonl`.
+- **Deterministic `command.v1` verification gate and PR publication**:
+  Before Loopwright opens or updates an `auto-sync-unsure/*` PR (with `baselineAlignment: extract-context`),
+  `unsure-proposal-json` (`json-artifact.v1`), `unsure-scope-guard` (`scope.v1`), and
+  `unsure-static-checks` (`command.v1` running `.auto-sync-unsure/checks/validate_unsure_candidate.sh`)
+  validate `.auto-sync-unsure/proposal.json`, `pack/matrix.yaml` (split per-service rules,
+  anchored allowlists, `@sha256` digest pins, zero `-vanilla`, valid `PACK_*` args, and
+  `pack/expand_matrix.sh`), `docs/support-records.md` (untouched `published` rows,
+  `prepared` rows with `major.minor` runtime, and monotonic version floors), thin vendor
+  Dockerfiles, and **receipt parity** against `UNSURE_CHECK_EVIDENCE_DIR/verified.jsonl`
+  so no unverified digest or companion wheel pin can pass.
 
 ## Local verification
 
@@ -161,6 +167,7 @@ Run from the repository root:
 ```sh
 make prepare && uv sync --locked --all-packages
 LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-sync/checks/validate_candidate.sh
+LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-sync-unsure/checks/validate_unsure_candidate.sh
 LOOPWRIGHT_CANDIDATE_DIR="$PWD" uv run bash .auto-gate/checks/validate_repair.sh
 uv run pytest
 uv run python -B .auto-sync/checks/lint_workflows.py --require-actionlint \
@@ -173,6 +180,7 @@ uv run mkdocs build --strict
 ```
 
 When editing `.auto-sync/instructions.md` or files under `.auto-sync/checks/`, refresh `.auto-sync/digests.lock.json` with `loopwright digest sync --taskpack .auto-sync/taskpack.yaml --repo .` and verify parity with `loopwright digest sync --taskpack .auto-sync/taskpack.yaml --repo . --check --json`.
+When editing `.auto-sync-unsure/instructions.md` or files under `.auto-sync-unsure/checks/`, refresh `.auto-sync-unsure/digests.lock.json` with `loopwright digest sync --taskpack .auto-sync-unsure/taskpack.yaml --repo .`.
 When editing `.auto-gate/instructions.md`, `.auto-gate/scripts/extract_pack_slices.py`, or files under `.auto-gate/checks/`, refresh `.auto-gate/digests.lock.json` with `loopwright digest sync --taskpack .auto-gate/taskpack.yaml --repo .`.
 
 To drive `.auto-sync/taskpack.yaml` locally through an external coding agent without provider API secrets, install the portable `loopwright-step` skill (`npx skills add gpustack/loopwright --skill loopwright-step`), step the manifest with `loopwright step next --taskpack .auto-sync/taskpack.yaml --repo "$PWD" --run-root <outside-dir> --run-id <run-id> --json`, and export the verified overlay after terminal settlement with `loopwright inspect --run-root <outside-dir> --run-id <run-id> --output <export-dir> --json`; see [Loopwright Coding Agents](https://docs.gpustack.ai/loopwright/latest/docs/operations/coding-agents/).
@@ -200,11 +208,11 @@ When an `auto-sync/*`, `auto-sync-unsure/*`, or `loopwright/repair/*` pull reque
   - `voxbox` and `mindie` targets, and inactive/private backends outside `cuda`, `rocm`, `cann`, `hggc`, `dtk`, and `musa` (`corex`, `maca`).
   - Regular business pull requests or fork pull requests (branches outside `auto-sync/*`, `auto-sync-unsure/*`, and `loopwright/repair/*`).
   - Manual `Pack` runs without `loopwright_chain:`.
-  - Failures in protected files (such as `.github/**`, `.auto-sync/**`, `.auto-gate/**`, `gpustack_runner/**`, `pack/*.py`, `pack/*.sh`, `pack/unsure_sources.yaml`, `pack/dependencies.json`, `pack/prereleases.yaml`, `pack/.post_operation/**`, `pack/corex/**`, or `pack/maca/**`), which settle as `blocked` without opening a repair PR.
+  - Failures in protected files (such as `.github/**`, `.auto-sync/**`, `.auto-sync-unsure/**`, `.auto-gate/**`, `gpustack_runner/**`, `pack/*.py`, `pack/*.sh`, `pack/unsure_sources.yaml`, `pack/dependencies.json`, `pack/prereleases.yaml`, `pack/.post_operation/**`, `pack/corex/**`, or `pack/maca/**`), which settle as `blocked` without opening a repair PR.
 
 ### GitHub App permissions
 
-`Auto Sync` and `Auto Gate` authenticate through the `gpustack-loopwright` GitHub App (`CI_GPUSTACK_LOOPWRIGHT_APP_ID` and `CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY`).
+`Auto Sync`, `Auto Sync Unsure`, and `Auto Gate` authenticate through the `gpustack-loopwright` GitHub App (`CI_GPUSTACK_LOOPWRIGHT_APP_ID` and `CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY`).
 The App must declare and the `gpustack` organization installation must approve these repository permissions:
 
 | Permission | Access | Required by |

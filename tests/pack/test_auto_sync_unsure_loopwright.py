@@ -1,0 +1,683 @@
+"""Offline unit and integration tests for Loopwright Auto Sync Unsure & vendor_verify MCP."""
+
+from __future__ import annotations
+
+import hashlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from typing_extensions import Self
+
+# Subprocess calls invoke sys.executable or trusted repo scripts with fixed args.
+# ruff: noqa: S603
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TASKPACK_PATH = REPO_ROOT / ".auto-sync-unsure" / "taskpack.yaml"
+DIGESTS_LOCK_PATH = REPO_ROOT / ".auto-sync-unsure" / "digests.lock.json"
+VALIDATOR_PY_PATH = (
+    REPO_ROOT / ".auto-sync-unsure" / "checks" / "validate_unsure_candidate.py"
+)
+VALIDATOR_SH_PATH = (
+    REPO_ROOT / ".auto-sync-unsure" / "checks" / "validate_unsure_candidate.sh"
+)
+MCP_SCRIPT_PATH = REPO_ROOT / "pack" / "unsure_mcp.py"
+SYNC_MODULE_PATH = REPO_ROOT / "pack" / "sync_unsure.py"
+LINT_WORKFLOWS_PATH = REPO_ROOT / ".auto-sync" / "checks" / "lint_workflows.py"
+
+
+def _load_module(name: str, path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    prev = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = prev
+    return module
+
+
+def _compute_lock_entry_sha256(root: Path, rel_path: str, kind: str) -> str:
+    target = root / rel_path
+    if kind == "file":
+        return hashlib.sha256(target.read_bytes()).hexdigest()
+    assert kind == "directory"
+    files: list[tuple[str, int, str]] = []
+    for item in sorted(target.rglob("*")):
+        if item.name in {"__pycache__", ".DS_Store"} or "__pycache__" in item.parts:
+            continue
+        if item.is_file():
+            data = item.read_bytes()
+            files.append(
+                (
+                    item.relative_to(target).as_posix(),
+                    len(data),
+                    hashlib.sha256(data).hexdigest(),
+                ),
+            )
+    files.sort(key=lambda entry: entry[0])
+    tree_hash = hashlib.sha256(b"loopwright.dev/digests/tree/v1\n")
+    for rel_child, byte_len, digest_hex in files:
+        tree_hash.update(f"{rel_child}\0{byte_len}\0{digest_hex}\n".encode())
+    return tree_hash.hexdigest()
+
+
+class _FakeHttpServer:
+    def __init__(self, routes: dict[str, tuple[int, dict[str, str], bytes]]) -> None:
+        self.routes = routes
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.base_url = ""
+
+    def __enter__(self) -> Self:
+        routes = self.routes
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                status, headers, body = routes.get(
+                    self.path,
+                    (404, {"Content-Type": "text/plain"}, b"not found"),
+                )
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args: object) -> None:
+                _ = (fmt, args)
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        port = self._server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+
+
+def _make_wheel_bytes(
+    *,
+    dist_name: str,
+    version: str,
+    requires_dist: list[str] | None = None,
+    requires_python: str = ">=3.12",
+) -> bytes:
+    dist_norm = dist_name.replace("-", "_")
+    lines = [
+        "Metadata-Version: 2.1",
+        f"Name: {dist_name}",
+        f"Version: {version}",
+        f"Requires-Python: {requires_python}",
+    ]
+    for req in requires_dist or []:
+        lines.append(f"Requires-Dist: {req}")
+    meta = ("\n".join(lines) + "\n").encode("utf-8")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{dist_norm}-{version}.dist-info/METADATA", meta)
+        zf.writestr(f"{dist_norm}-{version}.dist-info/WHEEL", b"Wheel-Version: 1.0\n")
+    return buf.getvalue()
+
+
+def _write_fake_crane(directory: Path, images: dict[str, dict[str, Any]]) -> Path:
+    state_file = directory / "crane_state.json"
+    state_file.write_text(json.dumps(images), encoding="utf-8")
+    script = directory / "crane"
+    script.write_text(
+        f"""#!{sys.executable}
+import json, os, pathlib, sys
+
+state = json.loads(pathlib.Path({str(state_file)!r}).read_text(encoding="utf-8"))
+dcfg = os.environ.get("DOCKER_CONFIG", "")
+if not dcfg or json.loads((pathlib.Path(dcfg) / "config.json").read_text()) != {{"auths": {{}}}}:
+    sys.stderr.write("crane must run with empty isolated DOCKER_CONFIG\\n")
+    sys.exit(99)
+if "DOCKER_AUTH_CONFIG" in os.environ:
+    sys.stderr.write("DOCKER_AUTH_CONFIG must be unset\\n")
+    sys.exit(99)
+
+args = sys.argv[1:]
+subcmd = args[0]
+ref = args[-1]
+base = ref.split("@", 1)[0]
+entry = state.get(ref) or state.get(base)
+if entry is None:
+    sys.stderr.write(f"MANIFEST_UNKNOWN: {{ref}}\\n")
+    sys.exit(1)
+if subcmd == "digest":
+    print(entry["digest"])
+elif subcmd == "manifest":
+    print(json.dumps(entry["manifest"]))
+elif subcmd == "config":
+    print(json.dumps(entry["config"]))
+else:
+    sys.exit(2)
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _copy_minimal_repo(tmp_path: Path) -> tuple[Path, Path]:
+    base = tmp_path / "base"
+    cand = tmp_path / "cand"
+    for dst in (base, cand):
+        shutil.copytree(REPO_ROOT / ".auto-sync-unsure", dst / ".auto-sync-unsure")
+        shutil.copytree(REPO_ROOT / "pack", dst / "pack")
+        shutil.copytree(REPO_ROOT / "docs", dst / "docs")
+        (dst / "gpustack_runner").mkdir(parents=True)
+        shutil.copy2(
+            REPO_ROOT / "gpustack_runner" / "runner.py.json",
+            dst / "gpustack_runner" / "runner.py.json",
+        )
+    return base, cand
+
+
+def test_taskpack_manifest_digests_and_env_disjointness() -> None:
+    tp = yaml.safe_load(TASKPACK_PATH.read_text(encoding="utf-8"))
+    assert tp["apiVersion"] == "loopwright.dev/v1alpha1"
+    assert tp["kind"] == "Taskpack"
+    assert tp["metadata"]["name"] == "auto-sync-unsure"
+
+    spec = tp["spec"]
+    assert spec["execution"]["mode"] == "strict"
+    assert spec["execution"]["digests"]["pinDigests"] is True
+    assert spec["sandbox"]["networkMode"] == "none"
+    assert "linux-bwrap" in spec["sandbox"]["preferredBackends"]
+    assert spec["web"]["fetch"]["enabled"] is True
+    assert {
+        "help.aliyun.com",
+        "docs.mthreads.com",
+        "pkg.flytiger-eco.com",
+        "raw.githubusercontent.com",
+    }.issubset(set(spec["web"]["fetch"]["allowedDomains"]))
+
+    assert spec["publication"]["headBranchPrefix"] == "auto-sync-unsure/"
+    assert spec["baselineAlignment"]["policy"] == "extract-context"
+    assert spec["triggers"]["commentPrefixes"] == ["/auto-sync-unsure"]
+
+    # Ensure zero env-binding collision between mcp.servers[].envFrom and localChecks[].env.
+    mcp_envs: set[str] = set()
+    for srv in spec["mcp"]["servers"]:
+        for src_env in (srv.get("envFrom") or {}).values():
+            mcp_envs.add(str(src_env))
+    check_envs: set[str] = set()
+    for chk in spec["verification"]["localChecks"]:
+        if chk["implementation"] == "command.v1":
+            check_envs.update(str(e) for e in (chk["parameters"].get("env") or []))
+    assert not (mcp_envs & check_envs), (
+        f"env conflict between MCP envFrom and command.v1 env: {mcp_envs & check_envs}"
+    )
+
+    # Verify exact Loopwright v1 digest lockfile parity.
+    lock_data = json.loads(DIGESTS_LOCK_PATH.read_text(encoding="utf-8"))
+    assert lock_data["version"] == 1
+    assert lock_data["taskpack"] == "auto-sync-unsure"
+    pinned = {e["path"] for e in lock_data["entries"]}
+    assert {".auto-sync-unsure/checks", ".auto-sync-unsure/instructions.md"} == pinned
+    for entry in lock_data["entries"]:
+        actual = _compute_lock_entry_sha256(REPO_ROOT, entry["path"], entry["kind"])
+        assert actual == entry["sha256"], f"stale digest for {entry['path']}"
+
+    # Cross-taskpack protection: auto-gate protects .auto-sync-unsure/**.
+    ag_tp = yaml.safe_load(
+        (REPO_ROOT / ".auto-gate" / "taskpack.yaml").read_text(encoding="utf-8"),
+    )
+    assert ".auto-sync-unsure/**" in ag_tp["spec"]["scope"]["protected"]
+
+
+def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
+    sglang_digest = "sha256:" + "a" * 64
+    sglang_ref = "registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8"
+    crane_bin = _write_fake_crane(
+        tmp_path,
+        {
+            sglang_ref: {
+                "digest": sglang_digest,
+                "manifest": {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                    "layers": [
+                        {
+                            "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+                            "size": 100,
+                            "digest": "sha256:" + "b" * 64,
+                        },
+                    ],
+                },
+                "config": {
+                    "os": "linux",
+                    "architecture": "amd64",
+                    "config": {
+                        "Env": ["MUSA_VERSION=4.3.8", "PYTHON_VERSION=3.10"],
+                        "Labels": {},
+                    },
+                },
+            },
+        },
+    )
+    evidence_dir = tmp_path / "evidence"
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "inspect_oci_image",
+                "arguments": {
+                    "backend": "musa",
+                    "service": "sglang",
+                    "image_ref": sglang_ref,
+                },
+            },
+        },
+        # Negative: -vanilla must be rejected and NOT write a receipt.
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "inspect_oci_image",
+                "arguments": {
+                    "backend": "musa",
+                    "service": "sglang",
+                    "image_ref": "gpustack/runner:musa4.3-sglang0.5.16-vanilla",
+                },
+            },
+        },
+        # Negative: unconfigured DTK PyPI index blocks cleanly without receipt.
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "verify_dtk_lmcache",
+                "arguments": {"python_version": "3.12"},
+            },
+        },
+        {"jsonrpc": "2.0", "id": 7, "method": "unknown/method"},
+    ]
+    stdin_payload = "\n".join(json.dumps(r) for r in requests) + "\n"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(MCP_SCRIPT_PATH),
+            "--sources",
+            str(REPO_ROOT / "pack" / "unsure_sources.yaml"),
+            "--crane-bin",
+            str(crane_bin),
+            "--evidence-dir",
+            str(evidence_dir),
+        ],
+        input=stdin_payload,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    by_id = {resp["id"]: resp for resp in responses}
+
+    assert by_id[1]["result"]["serverInfo"]["name"] == "gpustack-unsure-mcp"
+    assert by_id[2]["result"] == {}
+    tool_names = [t["name"] for t in by_id[3]["result"]["tools"]]
+    assert tool_names == [
+        "probe_vendor_sources",
+        "inspect_oci_image",
+        "verify_flytiger_overlay",
+        "verify_dtk_lmcache",
+    ]
+
+    ok_payload = json.loads(by_id[4]["result"]["content"][0]["text"])
+    assert ok_payload["status"] == "ok"
+    assert ok_payload["pinned_image_ref"] == f"{sglang_ref}@{sglang_digest}"
+    assert ok_payload["runtime_major_minor"] == "4.3"
+    assert ok_payload["original_backend_version"] == "4.3.8"
+
+    vanilla_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
+    assert vanilla_payload["status"] == "blocked"
+    assert vanilla_payload["reason_code"] == "vanilla_tag_forbidden"
+
+    dtk_payload = json.loads(by_id[6]["result"]["content"][0]["text"])
+    assert dtk_payload["status"] == "blocked"
+    assert dtk_payload["reason_code"] == "unconfigured_dtk_pypi_index"
+
+    assert by_id[7]["error"]["code"] == -32601
+
+    # Only the passing inspect_oci_image call wrote a host receipt.
+    receipt_lines = (
+        (evidence_dir / "verified.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    assert len(receipt_lines) == 1
+    receipt = json.loads(receipt_lines[0])
+    assert receipt["kind"] == "oci_image"
+    assert receipt["pinned_image_ref"] == f"{sglang_ref}@{sglang_digest}"
+
+
+def test_unsure_mcp_flytiger_overlay_and_receipt(tmp_path: Path) -> None:
+    mcp_mod = _load_module("unsure_mcp_flytiger_test", MCP_SCRIPT_PATH)
+    sync_mod = mcp_mod.SYNC
+
+    omni_whl = _make_wheel_bytes(
+        dist_name="vllm-omni",
+        version="0.35.0+v0.1.0.ppu2.2.2",
+        requires_dist=["cache-dit==1.2.0"],
+    )
+    cd_whl = _make_wheel_bytes(
+        dist_name="cache-dit",
+        version="1.2.0+v0.1.0.ppu2.2.2",
+    )
+    omni_sha = hashlib.sha256(omni_whl).hexdigest()
+    cd_sha = hashlib.sha256(cd_whl).hexdigest()
+
+    routes = {
+        "/simple/vllm-omni/": (
+            200,
+            {"Content-Type": "text/html"},
+            (
+                f'<a href="/pkgs/vllm_omni-0.35.0+v0.1.0.ppu2.2.2-py3-none-any.whl#sha256={omni_sha}">'
+                "vllm_omni-0.35.0+v0.1.0.ppu2.2.2-py3-none-any.whl</a>"
+            ).encode(),
+        ),
+        "/simple/cache-dit/": (
+            200,
+            {"Content-Type": "text/html"},
+            (
+                f'<a href="/pkgs/cache_dit-1.2.0+v0.1.0.ppu2.2.2-py3-none-any.whl#sha256={cd_sha}">'
+                "cache_dit-1.2.0+v0.1.0.ppu2.2.2-py3-none-any.whl</a>"
+            ).encode(),
+        ),
+        "/pkgs/vllm_omni-0.35.0+v0.1.0.ppu2.2.2-py3-none-any.whl": (
+            200,
+            {"Content-Type": "application/octet-stream"},
+            omni_whl,
+        ),
+        "/pkgs/cache_dit-1.2.0+v0.1.0.ppu2.2.2-py3-none-any.whl": (
+            200,
+            {"Content-Type": "application/octet-stream"},
+            cd_whl,
+        ),
+    }
+
+    with _FakeHttpServer(routes) as srv:
+        raw_sources = yaml.safe_load(
+            (REPO_ROOT / "pack" / "unsure_sources.yaml").read_text(encoding="utf-8"),
+        )
+        for item in raw_sources["sources"]:
+            if item["backend"] == "hggc":
+                ov = item["service_policies"]["vllm"]["overlay_verifier"]
+                ov["simple_index_url"] = f"{srv.base_url}/simple/"
+                ov["generic_base_url"] = f"{srv.base_url}/generic/"
+        sources_file = tmp_path / "sources.yaml"
+        sources_file.write_text(yaml.safe_dump(raw_sources), encoding="utf-8")
+
+        evidence_dir = tmp_path / "evidence"
+        server = mcp_mod.UnsureMcpServer(
+            sources_path=sources_file,
+            evidence_dir=evidence_dir,
+            url_policy=sync_mod.UrlPolicy(allow_loopback_http=True),
+        )
+        resp = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "verify_flytiger_overlay",
+                    "arguments": {
+                        "engine_version": "0.35.0",
+                        "ppu_sdk": "2.2.2",
+                        "python_version": "3.12",
+                    },
+                },
+            },
+        )
+        assert resp is not None
+        payload = json.loads(resp["result"]["content"][0]["text"])
+        assert payload["status"] == "ok"
+        assert payload["extra_build_args"] == {
+            "VLLM_OMNI_VERSION": "0.35.0+v0.1.0.ppu2.2.2",
+            "VLLM_CACHE_DIT_VERSION": "1.2.0+v0.1.0.ppu2.2.2",
+        }
+        receipts = [
+            json.loads(line)
+            for line in (evidence_dir / "verified.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert len(receipts) == 1
+        assert receipts[0]["kind"] == "flytiger_overlay"
+
+
+def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
+    tmp_path: Path,
+) -> None:
+    # 1. Live repo passes via shell entrypoint.
+    live_res = subprocess.run(
+        ["bash", str(VALIDATOR_SH_PATH)],  # noqa: S607
+        cwd=REPO_ROOT,
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(REPO_ROOT),
+            "LOOPWRIGHT_BASE_DIR": str(REPO_ROOT),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert live_res.returncode == 0, live_res.stderr + live_res.stdout
+
+    # 2. Valid ready musa/sglang candidate passes WITH matching host receipt and FAILS WITHOUT it.
+    base, cand = _copy_minimal_repo(tmp_path / "ready-case")
+    digest = "sha256:" + "c" * 64
+    pinned_ref = (
+        f"registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8@{digest}"
+    )
+
+    matrix_path = cand / "pack" / "matrix.yaml"
+    matrix_text = matrix_path.read_text(encoding="utf-8")
+    matrix_text = matrix_text.replace(
+        '      - "MUSA_VERSION=4.3.2"\n'
+        '      - "SGLANG_VERSION=0.5.7"\n'
+        '      - "SGLANG_BASE_IMAGE=registry.mthreads.com/mcconline/inference/sglang:v0.5.2-ph1-4.3.2-kuae2.1-1201"',
+        '      - "MUSA_VERSION=4.3.8"\n'
+        '      - "PYTHON_VERSION=3.10"\n'
+        '      - "SGLANG_VERSION=0.5.16"\n'
+        f'      - "SGLANG_BASE_IMAGE={pinned_ref}"',
+    )
+    matrix_path.write_text(matrix_text, encoding="utf-8")
+
+    support_path = cand / "docs" / "support-records.md"
+    support_text = support_path.read_text(encoding="utf-8")
+    marker = "<!-- runner-support-records:end -->"
+    assert marker in support_text
+    support_text = support_text.replace(
+        marker,
+        f"| musa | 4.3 | sglang | - | 0.5.16 | - | linux/amd64 | prepared |\n{marker}",
+    )
+    support_path.write_text(support_text, encoding="utf-8")
+
+    proposal_path = cand / ".auto-sync-unsure" / "proposal.json"
+    proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+    proposal["subscriptions"]["musa/sglang"] = {
+        "status": "ready",
+        "runtime": "4.3",
+        "original_backend_version": "4.3.8",
+        "engine_version": "0.5.16",
+        "python_version": "3.10",
+        "base_image": pinned_ref,
+        "reason": "Verified Intel/AMD MUSA SGLang 0.5.16 release.",
+        "overlay_args": {},
+        "patches": [],
+        "sources": [
+            "https://docs.mthreads.com/sglang-musa/sglang-musa-doc-online/releasenotes",
+        ],
+    }
+    proposal_path.write_text(json.dumps(proposal, indent=2) + "\n", encoding="utf-8")
+
+    # Without receipt in UNSURE_CHECK_EVIDENCE_DIR -> MUST FAIL CLOSED!
+    empty_ev = tmp_path / "empty-ev"
+    empty_ev.mkdir()
+    fail_no_receipt = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(empty_ev),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fail_no_receipt.returncode != 0
+    assert "missing host verification receipts" in fail_no_receipt.stderr
+
+    # With matching receipt -> PASSES!
+    valid_ev = tmp_path / "valid-ev"
+    valid_ev.mkdir()
+    (valid_ev / "verified.jsonl").write_text(
+        json.dumps(
+            {
+                "kind": "oci_image",
+                "status": "ok",
+                "backend": "musa",
+                "service": "sglang",
+                "pinned_image_ref": pinned_ref,
+                "runtime_major_minor": "4.3",
+                "original_backend_version": "4.3.8",
+            },
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ok_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_res.returncode == 0, ok_res.stderr + ok_res.stdout
+
+    # Negative: VENDOR_BACKEND_SCOPE=hggc rejects ready musa/sglang.
+    scope_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+            "VENDOR_BACKEND_SCOPE": "hggc",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert scope_res.returncode != 0
+    assert "VENDOR_BACKEND_SCOPE" in scope_res.stderr
+
+    # Negative: PACK_RUN_URL missing from proposal fails closed.
+    pack_url_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+            "PACK_RUN_URL": "https://github.com/gpustack/runner/actions/runs/52697025108",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pack_url_res.returncode != 0
+    assert "PACK_RUN_URL" in pack_url_res.stderr
+
+
+@pytest.mark.parametrize(
+    "mutation_kind,expected_error",
+    [
+        ("protected_file", "protected"),
+        ("vanilla_dockerfile", "-vanilla"),
+        ("forbidden_tool_dockerfile", "forbidden build/debug tools"),
+        ("published_row_altered", "published rows"),
+    ],
+)
+def test_validator_rejects_known_bad_mutations(
+    tmp_path: Path,
+    mutation_kind: str,
+    expected_error: str,
+) -> None:
+    base, cand = _copy_minimal_repo(tmp_path / mutation_kind)
+    if mutation_kind == "protected_file":
+        (cand / "gpustack_runner" / "runner.py.json").write_text(
+            "[]\n",
+            encoding="utf-8",
+        )
+    elif mutation_kind == "vanilla_dockerfile":
+        df = cand / "pack" / "musa" / "Dockerfile.sglang"
+        df.write_text(
+            df.read_text(encoding="utf-8") + "\n# gpustack/runner:musa4.3-vanilla\n",
+            encoding="utf-8",
+        )
+    elif mutation_kind == "forbidden_tool_dockerfile":
+        df = cand / "pack" / "musa" / "Dockerfile.sglang"
+        df.write_text(
+            df.read_text(encoding="utf-8") + "\nRUN apt-get install -y curl vim\n",
+            encoding="utf-8",
+        )
+    elif mutation_kind == "published_row_altered":
+        sr = cand / "docs" / "support-records.md"
+        lines = sr.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if "| published |" in line:
+                lines.pop(i)
+                break
+        sr.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert expected_error in res.stderr

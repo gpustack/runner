@@ -1,7 +1,7 @@
-# Auto Sync Unsure discovers public external vendor runner releases (T-Head PPU
-# hggc, Hygon DTK dtk, Moore Threads MUSA musa), verifies companion packages and
-# anonymous OCI reachability/digests via crane, and opens per-backend review PRs
-# updating pack/matrix.yaml and prepared rows in docs/support-records.md.
+# Auto Sync Unsure runs a Loopwright Taskpack (.auto-sync-unsure/taskpack.yaml)
+# to discover and verify public external vendor runner releases (T-Head PPU hggc,
+# Hygon DTK dtk, Moore Threads MUSA musa) using read-only web, GitHub, and
+# vendor_verify MCP tools under strict Linux bubblewrap isolation.
 #
 # Security boundary: this workflow never pushes images or holds Docker Hub write
 # credentials. Post-merge builds run through Auto Gate -> Pack.
@@ -24,7 +24,7 @@ on:
           - 4x
           - 8x
       backend:
-        description: "Vendor backend to discover (default: all)"
+        description: "Vendor backend scope to evaluate (default: all)"
         required: false
         default: "all"
         type: choice
@@ -34,40 +34,46 @@ on:
           - dtk
           - musa
       dry-run:
-        description: "Dry run, probe sources and verify candidates without mutating files or opening PRs."
+        description: "Dry run, compile and validate the taskpack without invoking the model delegate or publishing a PR."
         required: false
         default: false
         type: boolean
       force:
-        description: "Allow updating an existing auto-sync-unsure/<backend> branch even if it carries non-bot commits."
+        description: "Force sync execution even when upstream snapshots appear unchanged."
         required: false
         default: false
         type: boolean
+      pack-run-url:
+        description: "Pack run URL, a failed external-vendor Pack workflow run for this sync to diagnose."
+        required: false
+        type: string
+        default: ""
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
   pull-requests: read
+
+concurrency:
+  group: ${{ github.repository }}-auto-sync-unsure
+  queue: max
+  cancel-in-progress: false
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  discover:
-    name: Sync ${{ matrix.backend }}
+  sync:
     if: >-
-      github.repository == 'gpustack/runner' &&
-      github.ref == 'refs/heads/main'
+      github.event_name != 'issue_comment' ||
+      (github.event.action == 'created' && github.event.issue.pull_request &&
+       github.event.issue.state == 'open' &&
+       github.event.comment.user.type != 'Bot' && startsWith(github.event.comment.body, '/auto-sync-unsure') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ${{ inputs.runner_profile == 'normal' && 'ubuntu-24.04' || (inputs.runner_profile && format('ubuntu-24.04-{0}', inputs.runner_profile)) || vars.AUTOSYNC_RUNNER || 'ubuntu-24.04-4x' }}
-    timeout-minutes: 30
-    concurrency:
-      group: ${{ github.repository }}-auto-sync-unsure-${{ matrix.backend }}
-      queue: max
-      cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: ${{ fromJSON((!inputs.backend || inputs.backend == 'all') && '["hggc","dtk","musa"]' || format('["{0}"]', inputs.backend)) }}
+    timeout-minutes: 90
     steps:
       - name: Checkout main
         uses: actions/checkout@v7
@@ -77,6 +83,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify main ref
+        id: main_ref
         env:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_REF: ${{ github.ref }}
@@ -84,113 +91,189 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
-            echo "::error::Refusing workflow_dispatch from '${DISPATCH_REF}'; dispatch Auto Sync Unsure from refs/heads/${DEFAULT_BRANCH}." >&2
+            echo "Refusing workflow_dispatch from '${DISPATCH_REF}'; dispatch Auto Sync Unsure from refs/heads/${DEFAULT_BRANCH}." >&2
+            exit 1
+          fi
+          MAIN_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          echo "sha=${MAIN_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Fetch PR head
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          EXPECTED_MAIN_SHA: ${{ steps.main_ref.outputs.sha }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid pull request number '${PR_NUMBER}' in issue_comment payload." >&2
+            exit 1
+          fi
+          if [[ -n "${GH_TOKEN}" ]]; then
+            AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\r\n')"
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules origin \
+              "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
+          else
+            git -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules origin \
+              "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
+          fi
+          if [[ "$(git rev-parse --verify 'HEAD^{commit}')" != "${EXPECTED_MAIN_SHA}" ]]; then
+            echo "HEAD moved unexpectedly during pull request head fetch." >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "Working tree became dirty after pull request object fetch." >&2
             exit 1
           fi
 
-      - name: Install crane
-        uses: ./.github/actions/install-crane
-
-      - name: Install Python dependencies
+      - name: Setup bubblewrap and validator dependencies
+        if: ${{ !inputs.dry-run }}
+        env:
+          ALLOW_USERNS_SYSCTL: ${{ vars.AUTOSYNC_ALLOW_USERNS_SYSCTL }}
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-yaml python3-packaging
+          sudo apt-get install -y --no-install-recommends bubblewrap python3-yaml python3-packaging
           /usr/bin/python3 -c 'import yaml, packaging.version'
-
-      - name: Discover and verify vendor candidates
-        id: sync
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VENDOR_BACKEND: ${{ matrix.backend }}
-          DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          summary_file="${RUNNER_TEMP}/unsure-summary-${VENDOR_BACKEND}.json"
-          pr_body_file="${RUNNER_TEMP}/unsure-pr-body-${VENDOR_BACKEND}.md"
-          args=(
-            --sources pack/unsure_sources.yaml
-            --repo-root .
-            --backend "${VENDOR_BACKEND}"
-            --summary-json "${summary_file}"
-            --pr-body-out "${pr_body_file}"
-            --github-output "${GITHUB_OUTPUT}"
-          )
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            args+=(--dry-run)
-          fi
-          /usr/bin/python3 -B pack/sync_unsure.py "${args[@]}"
-          if [[ -n "$(git status --short -- gpustack_runner/runner.py.json)" ]]; then
-            echo "::error::Auto Sync Unsure must never modify gpustack_runner/runner.py.json." >&2
-            exit 1
-          fi
-          if [[ -f "${pr_body_file}" ]]; then
-            cat "${pr_body_file}" >> "${GITHUB_STEP_SUMMARY}"
-          fi
-
-      - name: Check existing PR branch for human commits
-        id: branch_guard
-        if: ${{ !inputs.dry-run && steps.sync.outputs.changed == 'true' }}
-        env:
-          PR_BRANCH: auto-sync-unsure/${{ matrix.backend }}
-          FORCE_OVERWRITE: ${{ inputs.force && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          allow_pr="true"
-          if [[ "${FORCE_OVERWRITE}" != "true" ]]; then
-            ls_rc=0
-            git ls-remote --exit-code --heads origin "${PR_BRANCH}" >/dev/null 2>&1 || ls_rc=$?
-            if [[ "${ls_rc}" -eq 0 ]]; then
-              git -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules origin \
-                "+refs/heads/${PR_BRANCH}:refs/remotes/origin/${PR_BRANCH}"
-              human_authors="$(
-                git log --format='%an' "HEAD..refs/remotes/origin/${PR_BRANCH}" \
-                  | grep -vE '(\[bot\]$|^GitHub Actions$)' || true
-              )"
-              if [[ -n "${human_authors}" ]]; then
-                echo "::warning::Skipping force-update of ${PR_BRANCH}: branch carries human review commits. Dispatch with force=true to overwrite."
-                allow_pr="false"
-              fi
-            elif [[ "${ls_rc}" -ne 2 ]]; then
-              echo "::warning::Failed to query origin/${PR_BRANCH} (git ls-remote exit ${ls_rc}); refusing to overwrite branch."
-              allow_pr="false"
+          bwrap --version
+          if ! bwrap --unshare-all --ro-bind / / "$(command -v true)" >/dev/null 2>&1; then
+            if [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" || "${ALLOW_USERNS_SYSCTL:-false}" == "true" ]]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            else
+              echo "ERROR: bubblewrap unprivileged user namespaces are restricted on this runner" >&2
+              exit 1
             fi
+            bwrap --unshare-all --ro-bind / / "$(command -v true)"
           fi
-          echo "allow_pr=${allow_pr}" >> "${GITHUB_OUTPUT}"
 
-      - name: Generate pull request token
-        id: pr_token
-        if: ${{ !inputs.dry-run && steps.sync.outputs.changed == 'true' && steps.branch_guard.outputs.allow_pr == 'true' }}
-        uses: actions/create-github-app-token@v3
+      - name: Cache research tools
+        if: ${{ !inputs.dry-run }}
+        uses: actions/cache@v6
         with:
-          app-id: ${{ secrets.CI_PRT_GENERATOR_ID }}
-          private-key: ${{ secrets.CI_PRT_GENERATOR_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
+          path: ${{ runner.temp }}/auto-sync-tools
+          key: auto-sync-tools-v1-${{ runner.os }}-${{ runner.arch }}-ghmcp-2.0.1-crane-0.21.9
 
-      - name: Open vendor sync PR
-        if: ${{ !inputs.dry-run && steps.sync.outputs.changed == 'true' && steps.branch_guard.outputs.allow_pr == 'true' }}
-        uses: peter-evans/create-pull-request@v8
+      - name: Setup research tools and vendor-verify MCP
+        if: ${{ !inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/auto-sync-tools"
+          mkdir -p "$tool_dir"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64)
+              ghmcp_url="https://github.com/github/github-mcp-server/releases/download/v2.0.1/github-mcp-server_Linux_x86_64.tar.gz"
+              ghmcp_sha="f39c3cf56e9b2883b64e30215a48a120d911e4ed0cd6a83dddae1260279b02e6"
+              crane_url="https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_x86_64.tar.gz"
+              crane_sha="5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2c2762d8f1a61b2f095699e"
+              ;;
+            aarch64|arm64)
+              ghmcp_url="https://github.com/github/github-mcp-server/releases/download/v2.0.1/github-mcp-server_Linux_arm64.tar.gz"
+              ghmcp_sha="f7efcb41853153e2bf45df92a0a18b585b0bc21fcbf9c00bf667f48ff9743c87"
+              crane_url="https://github.com/google/go-containerregistry/releases/download/v0.21.9/go-containerregistry_Linux_arm64.tar.gz"
+              crane_sha="1f4c647b7bb260ab5435661df5b526cf59950ebf95201790db7183ac189cbcbd"
+              ;;
+            *)
+              echo "Unsupported runner architecture: $arch" >&2
+              exit 1
+              ;;
+          esac
+          if [[ ! -x "$tool_dir/github-mcp-server" ]]; then
+            tmp_ghmcp="$(mktemp -d)"
+            curl -fsSL --retry 3 "$ghmcp_url" -o "$tmp_ghmcp/ghmcp.tar.gz"
+            echo "${ghmcp_sha}  $tmp_ghmcp/ghmcp.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp_ghmcp/ghmcp.tar.gz" -C "$tmp_ghmcp" github-mcp-server
+            install -m 0755 "$tmp_ghmcp/github-mcp-server" "$tool_dir/github-mcp-server"
+            rm -rf "$tmp_ghmcp"
+          fi
+          if [[ ! -x "$tool_dir/crane" ]]; then
+            tmp_crane="$(mktemp -d)"
+            curl -fsSL --retry 3 "$crane_url" -o "$tmp_crane/crane.tar.gz"
+            echo "${crane_sha}  $tmp_crane/crane.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp_crane/crane.tar.gz" -C "$tmp_crane" crane
+            install -m 0755 "$tmp_crane/crane" "$tool_dir/crane"
+            rm -rf "$tmp_crane"
+          fi
+          sudo install -m 0755 "$tool_dir/github-mcp-server" "$tool_dir/crane" /usr/local/bin/
+          github-mcp-server --version
+          crane version
+
+          # Install the read-only vendor_verify MCP server outside the repository checkout
+          # so Loopwright's trusted-PATH MCP verifier accepts it cleanly.
+          mcp_lib="/usr/local/lib/gpustack-unsure-mcp"
+          sudo rm -rf "$mcp_lib"
+          sudo mkdir -p "$mcp_lib"
+          sudo install -m 0644 \
+            pack/unsure_mcp.py \
+            pack/sync_unsure.py \
+            pack/promote_support.py \
+            pack/unsure_sources.yaml \
+            "$mcp_lib/"
+          sudo tee /usr/local/bin/gpustack-unsure-mcp >/dev/null <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec /usr/bin/python3 -B /usr/local/lib/gpustack-unsure-mcp/unsure_mcp.py \
+            --sources /usr/local/lib/gpustack-unsure-mcp/unsure_sources.yaml \
+            --crane-bin /usr/local/bin/crane \
+            "$@"
+          EOF
+          sudo chmod 0755 /usr/local/bin/gpustack-unsure-mcp
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n' | /usr/local/bin/gpustack-unsure-mcp >/dev/null
+
+      - name: Prepare host verification evidence directory
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/unsure-evidence"
+          rm -rf "${evidence_dir}"
+          mkdir -p "${evidence_dir}"
+          chmod 0755 "${evidence_dir}"
+
+      - name: Run Loopwright Auto Sync Unsure
+        id: loopwright
+        uses: gpustack/loopwright@main
         with:
-          token: ${{ steps.pr_token.outputs.token }}
-          branch: auto-sync-unsure/${{ matrix.backend }}
-          delete-branch: true
-          signoff: true
-          add-paths: |
-            pack/matrix.yaml
-            docs/support-records.md
-          commit-message: ${{ steps.sync.outputs.pr_title }}
-          title: ${{ steps.sync.outputs.pr_title }}
-          reviewers: ${{ !endsWith(github.actor, '[bot]') && github.actor || '' }}
-          assignees: ${{ !endsWith(github.actor, '[bot]') && github.actor || '' }}
-          body-path: ${{ runner.temp }}/unsure-pr-body-${{ matrix.backend }}.md
+          taskpack-path: .auto-sync-unsure/taskpack.yaml
+          mode: auto
+          allow-privileged-execution: "false"
+          allow-workflow-writes: "false"
+          event-name: ${{ github.event_name }}
+          event-path: ${{ github.event_path }}
+          base-revision: ${{ steps.main_ref.outputs.sha }}
+          run-root: ${{ runner.temp }}/loopwright-unsure-runs
+          run-id: auto-sync-unsure-${{ github.run_id }}-${{ github.run_attempt }}
+          storage-profile: actions-basic
+          github-app-id: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_ID || vars.CI_GPUSTACK_LOOPWRIGHT_APP_ID }}
+          github-app-private-key: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_APP_PRIVATE_KEY }}
+          output: json,github-step-summary
+          dry-run: ${{ inputs.dry-run && 'true' || 'false' }}
+          force: ${{ (inputs.force || inputs.pack-run-url != '' || (inputs.backend && inputs.backend != 'all')) && 'true' || 'false' }}
+        env:
+          LOOPWRIGHT_PROVIDER_TOKEN: ${{ secrets.CI_GPUSTACK_LOOPWRIGHT_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_CODEREVIEW_LLM_AUTH_TOKEN || secrets.CI_GPUSTACK_RUNNER_AUTOSYNC_LLM_AUTH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNSURE_MCP_EVIDENCE_DIR: ${{ runner.temp }}/unsure-evidence
+          UNSURE_CHECK_EVIDENCE_DIR: ${{ runner.temp }}/unsure-evidence
+          VENDOR_BACKEND_SCOPE: ${{ inputs.backend || 'all' }}
+          PACK_RUN_URL: ${{ inputs.pack-run-url }}
+          PYTHON_BIN: /usr/bin/python3
 
-      - name: Upload discovery diagnostics
+      - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: auto-sync-unsure-${{ matrix.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: auto-sync-unsure-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/unsure-summary-${{ matrix.backend }}.json
-            ${{ runner.temp }}/unsure-pr-body-${{ matrix.backend }}.md
+            ${{ runner.temp }}/unsure-evidence/verified.jsonl
+            ${{ runner.temp }}/loopwright-unsure-runs/**/run.json
+            ${{ runner.temp }}/loopwright-unsure-runs/**/memory-publication.json
+            ${{ runner.temp }}/loopwright-unsure-runs/**/artifacts/**/*.json
+            ${{ runner.temp }}/loopwright-unsure-runs/lw-action-*/config/config.yaml
+            ${{ runner.temp }}/loopwright-unsure-runs/lw-action-*/registry/registry.yaml
+            ${{ runner.temp }}/loopwright-unsure-runs/lw-action-*/registry/.loopwright-baseline/conflicts.json
+            !${{ runner.temp }}/loopwright-unsure-runs/**/secrets.json
+            !${{ runner.temp }}/loopwright-unsure-runs/**/*.sqlite*
           retention-days: 30
           if-no-files-found: ignore

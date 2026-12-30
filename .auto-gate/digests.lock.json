@@ -5,12 +5,12 @@
     {
       "path": ".auto-gate/checks",
       "kind": "directory",
-      "sha256": "a5db6793c592d5c56db19761a2dfb973f4ac80baebecc89dc85fa2c46044029f"
+      "sha256": "677e333bb659b4a969515f3923a4a565d27f4704f60665bafe0706a595824c63"
     },
     {
       "path": ".auto-gate/instructions.md",
       "kind": "file",
-      "sha256": "52532a4730feb3507b060621187b6df800cd0c168ad7f7af0a6b64ded490a3f9"
+      "sha256": "9809575dde7f36ec6cee4c9d6a8c2b89980080ffc74a0887cd252ae328d050b1"
     },
     {
       "path": ".auto-gate/scripts/extract_pack_slices.py",
