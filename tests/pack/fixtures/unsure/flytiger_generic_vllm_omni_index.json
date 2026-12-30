@@ -1,0 +1,36 @@
+{
+  "releases": [
+    {
+      "version": "0.33.0",
+      "sub_version": "0.33.0+v0.1.0.ppu2.2.1",
+      "cuda": "cu130",
+      "python": "cp312",
+      "os": "ubuntu2404",
+      "edition": "oe",
+      "filename": "vllm_omni-0.33.0+cu130ubuntu2404oe-cp312-cp312-linux_x86_64.whl",
+      "url": "0.33.0+v0.1.0.ppu2.2.1/vllm_omni-0.33.0+cu130ubuntu2404oe-cp312-cp312-linux_x86_64.whl",
+      "sdk": {
+        "2.2.1": {
+          "supported": ["2.2.0", "2.2.1"],
+          "unsupported": ["2.3.0"]
+        }
+      }
+    },
+    {
+      "version": "0.35.0",
+      "sub_version": "0.35.0+v0.1.0.ppu2.2.1",
+      "cuda": "cu130",
+      "python": "cp312",
+      "os": "ubuntu2404",
+      "edition": "oe",
+      "filename": "vllm_omni-0.35.0+cu130ubuntu2404oe-cp312-cp312-linux_x86_64.whl",
+      "url": "0.35.0+v0.1.0.ppu2.2.1/vllm_omni-0.35.0+cu130ubuntu2404oe-cp312-cp312-linux_x86_64.whl",
+      "sdk": {
+        "2.2.1": {
+          "supported": ["2.2.0", "2.2.1"],
+          "unsupported": ["2.3.0"]
+        }
+      }
+    }
+  ]
+}
