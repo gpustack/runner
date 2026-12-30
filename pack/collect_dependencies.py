@@ -618,26 +618,55 @@ def validate_artifacts(
 ) -> list[dict]:
     expected = validate_context(context, mapping)
     builds, receipts = [], []
+    only_key = next(iter(expected)) if len(expected) == 1 else None
+    paths_by_prefix: dict[str, dict[str, Path]] = {}
+    used_flat = False
     for prefix, filename in (
         ("builds", "build.json"),
         ("dependencies", "receipt.json"),
     ):
         found = {path.name for path in directory.glob(f"{prefix}-*")}
-        if found != {f"{prefix}-{key}" for key in expected}:
+        flat_file = directory / filename
+        if found == {f"{prefix}-{key}" for key in expected}:
+            if flat_file.exists():
+                message = f"ambiguous flat and nested {prefix} artifacts"
+                raise ValueError(message)
+            for name in found:
+                if {path.name for path in (directory / name).iterdir()} != {filename}:
+                    message = f"missing or unexpected artifact files: {name}"
+                    raise ValueError(message)
+            paths_by_prefix[prefix] = {
+                key: directory / f"{prefix}-{key}" / filename for key in expected
+            }
+        elif not found and only_key is not None and flat_file.is_file():
+            # actions/download-artifact@v8 extracts single-match pattern downloads
+            # directly into path without an artifact-name subdirectory.
+            used_flat = True
+            paths_by_prefix[prefix] = {only_key: flat_file}
+        else:
             message = f"{prefix} artifacts do not cover exactly the expected matrix"
             raise ValueError(message)
-        for name in found:
-            if {path.name for path in (directory / name).iterdir()} != {filename}:
-                message = f"missing or unexpected artifact files: {name}"
-                raise ValueError(message)
+    if used_flat and only_key is not None:
+        allowed_top = {
+            "build.json",
+            "receipt.json",
+            f"builds-{only_key}",
+            f"dependencies-{only_key}",
+        }
+        unexpected = {path.name for path in directory.iterdir()} - allowed_top
+        if unexpected:
+            message = (
+                f"missing or unexpected artifact files: {', '.join(sorted(unexpected))}"
+            )
+            raise ValueError(message)
     for key in expected:
-        record = read_json(directory / f"builds-{key}" / "build.json")
+        record = read_json(paths_by_prefix["builds"][key])
         build = validate_record(context, expected, record)
         if build["job"] != key:
             message = "Package artifact name does not match its job"
             raise ValueError(message)
         builds.append(build)
-        receipt = read_json(directory / f"dependencies-{key}" / "receipt.json")
+        receipt = read_json(paths_by_prefix["dependencies"][key])
         if receipt["build"]["job"] != key:
             message = "receipt artifact name does not match its job"
             raise ValueError(message)

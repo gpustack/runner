@@ -305,6 +305,7 @@ jobs:
             --image "${BASE_IMAGE}" \
             --platform "${PLATFORM}" \
             --oci-dir "${OCI_DIR}" \
+            --timeout 3600 \
             --github-output "${GITHUB_OUTPUT}"
       - name: Package
         id: package

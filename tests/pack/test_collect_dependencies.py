@@ -962,6 +962,65 @@ def test_full_matrix_is_required_independently_of_arrived_outputs(publication):
         collector.validate_artifacts(context, MAPPING, directory)
 
 
+def test_single_job_flat_download_artifact_v8_layout(publication, tmp_path):
+    multi_context, _ = publication
+    first_job = multi_context["matrix"]["build_jobs"][0]
+    single_matrix = {
+        "repository": "gpustack/runner",
+        "build_jobs": [first_job],
+        "manifest_jobs": {first_job["tag"]: [first_job["platform_tag"]]},
+    }
+    context = {
+        "invocation": {
+            "workflow_run": "52721181045",
+            "source_revision": "a" * 40,
+            "matrix_digest": collector.content_digest(single_matrix),
+            "mapping_digest": collector.content_digest(MAPPING),
+        },
+        "matrix": single_matrix,
+    }
+    job = first_job["platform_tag"]
+    record = collector.record_build(context, MAPPING, job, 1, "sha256:" + "1" * 64)
+    receipt = {
+        "schema_version": 1,
+        "status": "succeeded",
+        "invocation": context["invocation"],
+        "build": record["build"],
+        "distributions": {"torch": "2.9.0+1"},
+        "interpreter": "/opt/venv/bin/python",
+        "prefix": "/opt/venv",
+    }
+
+    flat_dir = tmp_path / "flat"
+    flat_dir.mkdir()
+    (flat_dir / "build.json").write_text(json.dumps(record), encoding="utf-8")
+    (flat_dir / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+
+    # Positive: single-job flat layout (actions/download-artifact@v8) validates cleanly.
+    receipts = collector.validate_artifacts(context, MAPPING, flat_dir)
+    assert len(receipts) == 1
+    assert receipts[0]["build"]["job"] == job
+
+    # Negative: unexpected extra top-level file is rejected.
+    (flat_dir / "extra.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected artifact files"):
+        collector.validate_artifacts(context, MAPPING, flat_dir)
+    (flat_dir / "extra.json").unlink()
+
+    # Negative: ambiguous flat + nested builds directory is rejected.
+    nested_dir = flat_dir / f"builds-{job}"
+    nested_dir.mkdir()
+    (nested_dir / "build.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="ambiguous flat and nested"):
+        collector.validate_artifacts(context, MAPPING, flat_dir)
+    (nested_dir / "build.json").unlink()
+    nested_dir.rmdir()
+
+    # Negative: flat layout is never accepted for multi-job matrices.
+    with pytest.raises(ValueError, match="expected matrix"):
+        collector.validate_artifacts(multi_context, MAPPING, flat_dir)
+
+
 @pytest.mark.parametrize(
     "field",
     ["workflow_run", "source_revision", "matrix_digest", "mapping_digest"],
