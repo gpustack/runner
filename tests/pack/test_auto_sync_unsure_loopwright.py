@@ -569,6 +569,11 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
 
     proposal_path = cand / ".auto-sync-unsure" / "proposal.json"
     proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+    # Reset unrelated subscriptions to unchanged so this synthetic test stays isolated
+    # even when run on an auto-sync-unsure/* PR branch that already marks other pairs ready.
+    for sub_id, sub_entry in proposal["subscriptions"].items():
+        if sub_id != "musa/sglang":
+            sub_entry["status"] = "unchanged"
     proposal.setdefault("versions", {})["musa-sglang"] = "99.0.0"
     proposal["subscriptions"]["musa/sglang"] = {
         "status": "ready",
