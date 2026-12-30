@@ -555,6 +555,7 @@ def test_pack_workflow_vendor_wiring_order_and_guards() -> None:
 
     steps = raw_doc["jobs"]["build"]["steps"]
 
+    root_disk_idx, root_disk_step = _step_by_name(steps, "Maximize Root Space")
     disk_idx, disk_step = _step_by_name(steps, "Maximize Docker Build Space")
     crane_idx, crane_step = _step_by_name(steps, "Install Crane")
     meta_idx, meta_step = _step_by_id(steps, "metadata")
@@ -567,16 +568,43 @@ def test_pack_workflow_vendor_wiring_order_and_guards() -> None:
     upload_idx, _ = _step_by_name(steps, "Upload Package Output")
     collect_idx, _ = _step_by_id(steps, "collect")
 
-    assert disk_idx < crane_idx < mat_idx < pkg_idx < squash_idx < verify_idx
+    assert (
+        root_disk_idx
+        < disk_idx
+        < crane_idx
+        < mat_idx
+        < pkg_idx
+        < squash_idx
+        < verify_idx
+    )
     assert meta_idx < pkg_idx
     assert verify_idx < record_idx < upload_idx < collect_idx
     assert verify_idx < cleanup_idx < collect_idx
 
-    # Disk cleanup runs for vendor jobs even on 8x runners, while staying conditional on dry_run.
+    # Vendor jobs maximize unified root space (so /var/lib/docker and runner.temp
+    # share the full disk and python3 stays intact), mutually exclusive with the
+    # LVM-split docker build space step used by non-vendor jobs.
+    assert (
+        root_disk_step.get("uses")
+        == "gpustack/.github/.github/actions/maximize-root-space@main"
+    )
+    root_disk_if = str(root_disk_step.get("if", ""))
+    assert "matrix.preserve_base_layers == true" in root_disk_if
+    assert "dry_run == 'false'" in root_disk_if
+
     disk_if = str(disk_step.get("if", ""))
-    assert "matrix.preserve_base_layers == true" in disk_if
+    assert "matrix.preserve_base_layers != true" in disk_if
     assert "runner_profile == 'normal'" in disk_if
     assert "dry_run == 'false'" in disk_if
+
+    # Pack defaults to 8x while allowing normal, 4x, 8x, 16x, and 32x profiles.
+    runner_profile_input = raw_doc[True]["workflow_dispatch"]["inputs"][
+        "runner_profile"
+    ]
+    assert runner_profile_input["default"] == "8x"
+    assert {"normal", "4x", "8x", "16x", "32x"}.issubset(
+        set(runner_profile_input["options"]),
+    )
 
     # Pinned local crane composite action is installed only for non-dry-run vendor builds.
     assert crane_step.get("uses") == "./.github/actions/install-crane"

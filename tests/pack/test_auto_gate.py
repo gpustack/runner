@@ -68,18 +68,57 @@ def _compute_lock_entry_sha256(root: Path, rel_path: str, kind: str) -> str:
 
 
 def test_auto_gate_workflows_and_digests_are_valid() -> None:
-    for wf in ("auto-sync.yml", "auto-gate.yml", "pack.yml"):
+    for wf in ("auto-sync.yml", "auto-sync-unsure.yml", "auto-gate.yml", "pack.yml"):
         assert lint_mod.main([str(REPO_ROOT / ".github" / "workflows" / wf)]) == 0
+    squash_doc = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "squash.yml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    assert (
+        "4x"
+        in squash_doc[True]["workflow_dispatch"]["inputs"]["runner_profile"]["options"]
+    )
 
     auto_sync_raw = (REPO_ROOT / ".github" / "workflows" / "auto-sync.yml").read_text(
         encoding="utf-8",
     )
     assert "uses: gpustack/loopwright@main" in auto_sync_raw
+    auto_sync_doc = yaml.safe_load(auto_sync_raw)
+    assert (
+        auto_sync_doc[True]["workflow_dispatch"]["inputs"]["runner_profile"]["default"]
+        == "4x"
+    )
+    assert "'ubuntu-24.04-4x'" in str(auto_sync_doc["jobs"]["sync"]["runs-on"])
+
+    auto_sync_unsure_doc = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "auto-sync-unsure.yml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    assert (
+        auto_sync_unsure_doc[True]["workflow_dispatch"]["inputs"]["runner_profile"][
+            "default"
+        ]
+        == "4x"
+    )
+    assert "'ubuntu-24.04-4x'" in str(
+        auto_sync_unsure_doc["jobs"]["discover"]["runs-on"],
+    )
 
     auto_gate_raw = (REPO_ROOT / ".github" / "workflows" / "auto-gate.yml").read_text(
         encoding="utf-8",
     )
     assert "uses: gpustack/loopwright@main" in auto_gate_raw
+    auto_gate_doc = yaml.safe_load(auto_gate_raw)
+    assert (
+        auto_gate_doc[True]["workflow_dispatch"]["inputs"]["runner_profile"]["default"]
+        == "4x"
+    )
+    assert "'ubuntu-24.04-4x'" in str(
+        auto_gate_doc["jobs"]["dispatch-pack"]["runs-on"],
+    )
+    assert "'ubuntu-24.04-4x'" in str(auto_gate_doc["jobs"]["repair-pack"]["runs-on"])
 
     pack_doc = yaml.safe_load(
         (REPO_ROOT / ".github" / "workflows" / "pack.yml").read_text(encoding="utf-8"),

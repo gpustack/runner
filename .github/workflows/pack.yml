@@ -91,9 +91,10 @@ on:
         description: 'Runner profile, which profile to use for the runner.'
         required: false
         type: choice
-        default: normal
+        default: 8x
         options:
           - normal
+          - 4x
           - 8x
           - 16x
           - 32x
@@ -197,8 +198,13 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Maximize Root Space
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        uses: gpustack/.github/.github/actions/maximize-root-space@main
+        with:
+          deep-clean: true
       - name: Maximize Docker Build Space
-        if: ${{ github.event.inputs.dry_run == 'false' && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal' || matrix.preserve_base_layers == true) }}
+        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers != true && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal') }}
         uses: gpustack/.github/.github/actions/maximize-docker-build-space@main
         with:
           deep-clean: true
@@ -348,6 +354,8 @@ jobs:
             --platform "${PLATFORM}" \
             --tag "${TARGET_TAG}" \
             --work-dir "${WORK_DIR}" \
+            --build-timeout 5400 \
+            --push-timeout 3600 \
             --github-output "${GITHUB_OUTPUT}"
       - name: Verify Vendor Manifest
         id: verify-manifest
