@@ -33,8 +33,20 @@ spec:
       - .auto-gate/**
       - .github/**
       - gpustack_runner/**
-      - pack/*.py
-      - pack/*.sh
+      - pack/collect_dependencies.py
+      - pack/discover_role_images.py
+      - pack/probe_dependencies.py
+      - pack/promote_support.py
+      - pack/sync_unsure.py
+      - pack/unsure_mcp.py
+      - pack/vendor_image.py
+      - pack/discard_runner.sh
+      - pack/expand_matrix.sh
+      - pack/merge_runner.sh
+      - pack/prune_runner.sh
+      - pack/resolve_dockerfile.sh
+      - pack/squash_expand_matrix.sh
+      - pack/squash_image.sh
       - pack/unsure_sources.yaml
       - pack/dependencies.json
       - pack/prereleases.yaml

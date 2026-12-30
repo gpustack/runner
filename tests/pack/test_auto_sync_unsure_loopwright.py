@@ -247,6 +247,15 @@ def test_taskpack_manifest_digests_and_env_disjointness() -> None:
     )
     assert ".auto-sync-unsure/**" in ag_tp["spec"]["scope"]["protected"]
 
+    # linux-bwrap rejects dynamic protected globs (any *, ?, [ outside trailing /**)
+    # whose static prefix overlaps a writable directory.
+    for tp_doc in (tp, ag_tp):
+        for pat in tp_doc["spec"]["scope"]["protected"]:
+            trimmed = pat.removesuffix("/**")
+            assert not any(ch in trimmed for ch in ("*", "?", "[")), (
+                f"dynamic protected glob unsupported by linux-bwrap: {pat}"
+            )
+
     # Workflow contract: bubblewrap must run during dry-run (web.fetch checks bwrap)
     # and host verification receipts must live under /usr (ro-bound into bwrap).
     wf = yaml.safe_load(
