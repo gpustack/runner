@@ -23,6 +23,7 @@ on:
           - normal
           - 4x
           - 8x
+          - cn
       backend:
         description: "Vendor backend scope to evaluate (default: all)"
         required: false

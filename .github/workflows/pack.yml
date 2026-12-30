@@ -98,6 +98,7 @@ on:
           - 8x
           - 16x
           - 32x
+          - cn
       # Clean the runner before packing.
       runner_clean:
         description: 'Runner clean before packing, which means to clean the runner before packing. Always be true if runner profile is "normal".'
@@ -199,12 +200,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Maximize Root Space
-        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
+        if: ${{ runner.environment == 'github-hosted' && github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers == true }}
         uses: gpustack/.github/.github/actions/maximize-root-space@main
         with:
           deep-clean: true
       - name: Maximize Docker Build Space
-        if: ${{ github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers != true && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal') }}
+        if: ${{ runner.environment == 'github-hosted' && github.event.inputs.dry_run == 'false' && matrix.preserve_base_layers != true && (github.event.inputs.runner_clean == 'true' || github.event.inputs.runner_profile == 'normal') }}
         uses: gpustack/.github/.github/actions/maximize-docker-build-space@main
         with:
           deep-clean: true
