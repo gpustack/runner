@@ -5819,6 +5819,28 @@
       {
         "backend": "musa",
         "backend_version": "4.3",
+        "original_backend_version": "4.3.8",
+        "backend_variant": "",
+        "service": "sglang",
+        "service_version": "0.5.16",
+        "platform": "linux/amd64",
+        "docker_image": "gpustack/runner:musa4.3-sglang0.5.16",
+        "deprecated": false,
+        "dependencies": {
+          "diffusers": "0.37.0",
+          "flashinfer-python": "0.2.7+musa",
+          "runai-model-streamer": "0.17.0",
+          "sglang": "0.0.0.dev15644+gba75c5389.d20261021",
+          "sglang-kernel": "0.4.5",
+          "sglang-router": "0.1.9",
+          "torch": "2.9.0.post1",
+          "torch-musa": "2.9.0.post1",
+          "transformers": "5.12.1"
+        }
+      },
+      {
+        "backend": "musa",
+        "backend_version": "4.3",
         "original_backend_version": "4.3.2",
         "backend_variant": "",
         "service": "sglang",
