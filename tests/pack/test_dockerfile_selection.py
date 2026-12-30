@@ -701,9 +701,650 @@ def test_expand_matrix_blocks_shell_injection_while_preserving_arg_refs(tmp_path
     assert expanded["build_jobs"][0]["tag"] == "cuda12.9-vllm0.34.0"
 
 
+def test_expand_matrix_interpolates_dependent_args_in_buildkit_order(tmp_path):
+    # Real maca/vllm recipe: INPUT_ARGS overrides must apply before VLLM_BASE_IMAGE
+    # interpolates ${MACA_VERSION}, ${MACA_VERSION_EXTRA}, and ${VLLM_VERSION}.
+    maca_tmp = tmp_path / "maca_real"
+    maca_tmp.mkdir()
+    result, output = _expand(
+        PACK_DIR,
+        maca_tmp,
+        backend="maca",
+        service="vllm",
+        args="MACA_VERSION=3.8 VLLM_VERSION=0.22.0",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(output["build_jobs"]) == 1
+    job = output["build_jobs"][0]
+    assert job["tag"] == "maca3.8-vllm0.22.0"
+    assert job["base_image"] == "gpustack/runner:maca3.8-vllm0.22.0-python3.12-vanilla"
+
+    # Valueless ARG overrides (MACA_VERSION_EXTRA) must also interpolate in place.
+    maca_extra_tmp = tmp_path / "maca_extra"
+    maca_extra_tmp.mkdir()
+    extra_res, extra_out = _expand(
+        PACK_DIR,
+        maca_extra_tmp,
+        backend="maca",
+        service="vllm",
+        args="MACA_VERSION=3.8 MACA_VERSION_EXTRA=-rc1 VLLM_VERSION=0.22.0",
+    )
+    assert extra_res.returncode == 0, extra_res.stdout + extra_res.stderr
+    assert (
+        extra_out["build_jobs"][0]["base_image"]
+        == "gpustack/runner:maca3.8-rc1-vllm0.22.0-python3.12-vanilla"
+    )
+
+    # Explicit VLLM_BASE_IMAGE override still wins over interpolated default.
+    maca_override_tmp = tmp_path / "maca_override"
+    maca_override_tmp.mkdir()
+    override_res, override_out = _expand(
+        PACK_DIR,
+        maca_override_tmp,
+        backend="maca",
+        service="vllm",
+        args=(
+            "MACA_VERSION=3.8 VLLM_VERSION=0.22.0 "
+            "VLLM_BASE_IMAGE=registry.example.com/maca/custom:1"
+        ),
+    )
+    assert override_res.returncode == 0, override_res.stdout + override_res.stderr
+    assert (
+        override_out["build_jobs"][0]["base_image"]
+        == "registry.example.com/maca/custom:1"
+    )
+
+    # Synthetic rule: INPUT_ARGS overrides matrix.yaml args via last-assignment-wins
+    # before dependent VLLM_BASE_IMAGE interpolation, including across later ARG re-decls.
+    pack = tmp_path / "synthetic_pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "maca",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": ["MACA_VERSION=3.7", "VLLM_VERSION=0.21.0"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "maca/Dockerfile.vllm",
+        "ARG PYTHON_VERSION=3.12\n"
+        "ARG MACA_VERSION=3.6\n"
+        "ARG VLLM_VERSION=0.20.0\n"
+        "ARG VLLM_BASE_IMAGE=gpustack/runner:maca${MACA_VERSION}-vllm${VLLM_VERSION}-py${PYTHON_VERSION}\n"
+        "FROM ${VLLM_BASE_IMAGE} AS vllm\n"
+        "ARG MACA_VERSION\n"
+        "ARG VLLM_VERSION\n",
+    )
+    synth_tmp = tmp_path / "synthetic_tmp"
+    synth_tmp.mkdir()
+    synth_res, synth_out = _expand(
+        pack,
+        synth_tmp,
+        backend="maca",
+        service="vllm",
+        args="MACA_VERSION=3.9 VLLM_VERSION=0.23.0",
+    )
+    assert synth_res.returncode == 0, synth_res.stdout + synth_res.stderr
+    synth_job = synth_out["build_jobs"][0]
+    assert synth_job["tag"] == "maca3.9-vllm0.23.0"
+    assert synth_job["base_image"] == "gpustack/runner:maca3.9-vllm0.23.0-py3.12"
+
+
+def test_expand_matrix_derives_policy_defaults_for_primary_and_vendor_backends(
+    tmp_path,
+):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "cuda",
+                "services": ["vllm", "sglang"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "rocm",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "cann",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "hggc",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "dtk",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "musa",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "maca",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+            {
+                "backend": "corex",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        "ARG CUDA_VERSION=13.2.1\n"
+        "ARG VLLM_VERSION=0.36.0\n"
+        "ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v0.36.0\n",
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.sglang",
+        "ARG CUDA_VERSION=13.4.1\n"
+        "ARG SGLANG_VERSION=1.0.1\n"
+        "ARG SGLANG_BASE_IMAGE=lmsysorg/sglang:v1.0.1\n",
+    )
+    _dockerfile(
+        pack,
+        "rocm/Dockerfile.vllm",
+        "ARG ROCM_VERSION=10.1.0\n"
+        "ARG VLLM_VERSION=0.36.0\n"
+        "ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.36.0\n",
+    )
+    _dockerfile(
+        pack,
+        "cann/Dockerfile.vllm",
+        "ARG CANN_VERSION=9.3.0\n"
+        "ARG CANN_ARCHS=910b\n"
+        "ARG VLLM_VERSION=0.35.0\n"
+        "ARG CANN_BASE_IMAGE=quay.io/ascend/vllm-ascend:v0.35.0rc1\n",
+    )
+    _dockerfile(
+        pack,
+        "hggc/Dockerfile.vllm",
+        "ARG HGGC_VERSION=13.0\n"
+        "ARG VLLM_VERSION=0.33.0\n"
+        "ARG VLLM_BASE_IMAGE=egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun/llm-inference:vllm0.33.0\n",
+    )
+    _dockerfile(
+        pack,
+        "dtk/Dockerfile.vllm",
+        "ARG DTK_VERSION=26.04\n"
+        "ARG VLLM_VERSION=0.18.1\n"
+        "ARG VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1\n",
+    )
+    _dockerfile(
+        pack,
+        "musa/Dockerfile.vllm",
+        "ARG MUSA_VERSION=4.3.2\n"
+        "ARG VLLM_VERSION=0.10.0\n"
+        "ARG VLLM_BASE_IMAGE=registry.mthreads.com/mcconline/inference/vllm:v0.10.0\n",
+    )
+    _dockerfile(
+        pack,
+        "maca/Dockerfile.vllm",
+        "ARG MACA_VERSION=3.7\n"
+        "ARG VLLM_VERSION=0.21.0\n"
+        "ARG VLLM_BASE_IMAGE=registry.example.com/maca/vllm:0.21.0\n",
+    )
+    # Exercise ${BACKEND_UPPER}_BASE_IMAGE fallback for an external vendor backend.
+    _dockerfile(
+        pack,
+        "corex/Dockerfile.vllm",
+        "ARG COREX_VERSION=4.2.0\n"
+        "ARG VLLM_VERSION=0.8.3\n"
+        "ARG COREX_BASE_IMAGE=registry.example.com/corex/base:4.2.0\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="all", service="vllm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = {job["backend"]: job for job in output["build_jobs"]}
+    assert set(jobs) == {
+        "cuda",
+        "rocm",
+        "cann",
+        "hggc",
+        "dtk",
+        "musa",
+        "maca",
+        "corex",
+    }
+
+    expected_base = {
+        "cuda": "vllm/vllm-openai:v0.36.0",
+        "rocm": "vllm/vllm-openai-rocm:v0.36.0",
+        "cann": "quay.io/ascend/vllm-ascend:v0.35.0rc1",
+        "hggc": "egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun/llm-inference:vllm0.33.0",
+        "dtk": "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1",
+        "musa": "registry.mthreads.com/mcconline/inference/vllm:v0.10.0",
+        "maca": "registry.example.com/maca/vllm:0.21.0",
+        "corex": "registry.example.com/corex/base:4.2.0",
+    }
+    for backend in ("cuda", "rocm", "cann"):
+        assert jobs[backend]["preserve_base_layers"] is False
+        assert jobs[backend]["squash"] is False
+        assert jobs[backend]["base_image"] == expected_base[backend]
+    for backend in ("hggc", "dtk", "musa", "maca", "corex"):
+        assert jobs[backend]["preserve_base_layers"] is True
+        assert jobs[backend]["squash"] is True
+        assert jobs[backend]["base_image"] == expected_base[backend]
+
+    sglang_res, sglang_out = _expand(pack, tmp_path, backend="cuda", service="sglang")
+    assert sglang_res.returncode == 0, sglang_res.stdout + sglang_res.stderr
+    sglang_job = sglang_out["build_jobs"][0]
+    assert sglang_job["preserve_base_layers"] is False
+    assert sglang_job["squash"] is False
+    assert sglang_job["base_image"] == "lmsysorg/sglang:v1.0.1"
+
+    # Historical vendor post-operations default preserve_base_layers and squash to False
+    # and permit absent *_BASE_IMAGE args.
+    post_op = pack / ".post_operation" / "dtk_patch"
+    _matrix(
+        post_op,
+        [
+            {
+                "backend": "dtk",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+            },
+        ],
+    )
+    _dockerfile(
+        post_op,
+        "dtk/Dockerfile",
+        "ARG DTK_VERSION=26.04\nARG VLLM_VERSION=0.18.1\n",
+    )
+    post_res, post_out = _expand(
+        pack,
+        tmp_path,
+        backend="dtk",
+        service="vllm",
+        operation="dtk_patch",
+    )
+    assert post_res.returncode == 0, post_res.stdout + post_res.stderr
+    post_job = post_out["build_jobs"][0]
+    assert post_job["preserve_base_layers"] is False
+    assert post_job["squash"] is False
+    assert post_job["base_image"] == ""
+
+
+def test_expand_matrix_honors_pack_policy_overrides_and_strips_control_args(tmp_path):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": "hggc",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    "HGGC_VERSION=13.0",
+                    "VLLM_VERSION=0.33.0",
+                    "PACK_SQUASH=false",
+                ],
+            },
+            {
+                "backend": "dtk",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    "DTK_VERSION=26.04",
+                    "VLLM_VERSION=0.18.1",
+                    "PACK_PRESERVE_BASE_LAYERS=false",
+                ],
+            },
+            {
+                "backend": "cuda",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    "CUDA_VERSION=13.2.1",
+                    "VLLM_VERSION=0.36.0",
+                    "PACK_PRESERVE_BASE_LAYERS=true",
+                ],
+            },
+            {
+                "backend": "rocm",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    "ROCM_VERSION=10.1.0",
+                    "VLLM_VERSION=0.36.0",
+                    "PACK_PRESERVE_BASE_LAYERS=true",
+                    "PACK_SQUASH=false",
+                ],
+            },
+        ],
+    )
+    _dockerfile(
+        pack,
+        "hggc/Dockerfile.vllm",
+        "ARG HGGC_VERSION=13.0\n"
+        "ARG VLLM_VERSION=0.33.0\n"
+        "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+    )
+    _dockerfile(
+        pack,
+        "dtk/Dockerfile.vllm",
+        "ARG DTK_VERSION=26.04\nARG VLLM_VERSION=0.18.1\n",
+    )
+    _dockerfile(
+        pack,
+        "cuda/Dockerfile.vllm",
+        "ARG CUDA_VERSION=13.2.1\n"
+        "ARG VLLM_VERSION=0.36.0\n"
+        "ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v0.36.0\n",
+    )
+    _dockerfile(
+        pack,
+        "rocm/Dockerfile.vllm",
+        "ARG ROCM_VERSION=10.1.0\n"
+        "ARG VLLM_VERSION=0.36.0\n"
+        "ARG VLLM_BASE_IMAGE=vllm/vllm-openai-rocm:v0.36.0\n",
+    )
+
+    result, output = _expand(pack, tmp_path, backend="all", service="vllm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = {job["backend"]: job for job in output["build_jobs"]}
+
+    assert jobs["hggc"]["preserve_base_layers"] is True
+    assert jobs["hggc"]["squash"] is False
+    assert jobs["dtk"]["preserve_base_layers"] is False
+    assert jobs["dtk"]["squash"] is False
+    assert jobs["cuda"]["preserve_base_layers"] is True
+    assert jobs["cuda"]["squash"] is True
+    assert jobs["rocm"]["preserve_base_layers"] is True
+    assert jobs["rocm"]["squash"] is False
+
+    for job in jobs.values():
+        assert not any(arg.startswith("PACK_") for arg in job["args"])
+
+    # INPUT_ARGS overrides matrix.yaml PACK_SQUASH=true via last-assignment-wins.
+    override_pack = tmp_path / "override_pack"
+    _matrix(
+        override_pack,
+        [
+            {
+                "backend": "hggc",
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": [
+                    "HGGC_VERSION=13.0",
+                    "VLLM_VERSION=0.33.0",
+                    "PACK_SQUASH=true",
+                ],
+            },
+        ],
+    )
+    _dockerfile(
+        override_pack,
+        "hggc/Dockerfile.vllm",
+        "ARG HGGC_VERSION=13.0\n"
+        "ARG VLLM_VERSION=0.33.0\n"
+        "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+    )
+    override_tmp = tmp_path / "override_tmp"
+    override_tmp.mkdir()
+    override_res, override_out = _expand(
+        override_pack,
+        override_tmp,
+        backend="hggc",
+        service="vllm",
+        args="PACK_SQUASH=false",
+    )
+    assert override_res.returncode == 0, override_res.stdout + override_res.stderr
+    override_job = override_out["build_jobs"][0]
+    assert override_job["preserve_base_layers"] is True
+    assert override_job["squash"] is False
+    assert not any(arg.startswith("PACK_") for arg in override_job["args"])
+
+    # Sourcing expand_matrix.sh (as Makefile does) exports BUILD_JOBS without GITHUB_OUTPUT.
+    source_env = {
+        **os.environ,
+        "INPUT_WORKSPACE": str(override_pack),
+        "INPUT_TEMPDIR": str(override_tmp),
+        "INPUT_TARGET": "vllm",
+        "INPUT_BACKEND": "hggc",
+        "INPUT_POST_OPERATION": "",
+        "INPUT_ARGS": "PACK_SQUASH=false",
+        "INPUT_TAG": "",
+        "INPUT_FOR_RELEASE": "true",
+        "INPUT_RUNNER_PROFILE": "normal",
+    }
+    source_env.pop("GITHUB_OUTPUT", None)
+    sourced = subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "bash",
+            "-eo",
+            "pipefail",
+            "-c",
+            f'source "{EXPAND_MATRIX}" >/dev/null && printf "%s" "${{BUILD_JOBS}}"',
+        ],
+        env=source_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert sourced.returncode == 0, sourced.stderr
+    sourced_jobs = json.loads(sourced.stdout)
+    assert len(sourced_jobs) == 1
+    assert sourced_jobs[0]["preserve_base_layers"] is True
+    assert sourced_jobs[0]["squash"] is False
+    assert sourced_jobs[0]["base_image"] == "registry.example.com/hggc/vllm:0.33.0"
+    assert not any(arg.startswith("PACK_") for arg in sourced_jobs[0]["args"])
+
+
+@pytest.mark.parametrize(
+    "backend, rule_args, dockerfile_text",
+    [
+        *(
+            (
+                "hggc",
+                [f"PACK_SQUASH={bad}"],
+                "ARG HGGC_VERSION=13.0\n"
+                "ARG VLLM_VERSION=0.33.0\n"
+                "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+            )
+            for bad in ("", "yes", "no", "1", "0", "True", "False", "TRUE", "FALSE")
+        ),
+        *(
+            (
+                "hggc",
+                [f"PACK_PRESERVE_BASE_LAYERS={bad}"],
+                "ARG HGGC_VERSION=13.0\n"
+                "ARG VLLM_VERSION=0.33.0\n"
+                "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+            )
+            for bad in ("", "yes", "no", "1", "0", "True", "False", "TRUE", "FALSE")
+        ),
+        (
+            "hggc",
+            ["PACK_UNKNOWN=true"],
+            "ARG HGGC_VERSION=13.0\n"
+            "ARG VLLM_VERSION=0.33.0\n"
+            "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+        ),
+        (
+            "hggc",
+            ["PACK_SQASH=false"],
+            "ARG HGGC_VERSION=13.0\n"
+            "ARG VLLM_VERSION=0.33.0\n"
+            "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+        ),
+        (
+            "cuda",
+            ["PACK_SQUASH=true"],
+            "ARG CUDA_VERSION=13.2.1\n"
+            "ARG VLLM_VERSION=0.36.0\n"
+            "ARG VLLM_BASE_IMAGE=vllm/vllm-openai:v0.36.0\n",
+        ),
+        (
+            "hggc",
+            ["PACK_PRESERVE_BASE_LAYERS=false", "PACK_SQUASH=true"],
+            "ARG HGGC_VERSION=13.0\n"
+            "ARG VLLM_VERSION=0.33.0\n"
+            "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+        ),
+        (
+            "hggc",
+            [],
+            "ARG HGGC_VERSION=13.0\nARG VLLM_VERSION=0.33.0\n",
+        ),
+        (
+            "hggc",
+            ["VLLM_BASE_IMAGE="],
+            "ARG HGGC_VERSION=13.0\n"
+            "ARG VLLM_VERSION=0.33.0\n"
+            "ARG VLLM_BASE_IMAGE=registry.example.com/hggc/vllm:0.33.0\n",
+        ),
+        (
+            "hggc",
+            ["VLLM_BASE_IMAGE=--insecure"],
+            "ARG HGGC_VERSION=13.0\nARG VLLM_VERSION=0.33.0\n",
+        ),
+        (
+            "hggc",
+            ["VLLM_BASE_IMAGE=registry.example.com/vllm:1 extra"],
+            "ARG HGGC_VERSION=13.0\nARG VLLM_VERSION=0.33.0\n",
+        ),
+        (
+            "hggc",
+            [
+                "VLLM_BASE_IMAGE=registry.example.com/vllm:1",
+                "HGGC_BASE_IMAGE=registry.example.com/hggc:2",
+            ],
+            "ARG HGGC_VERSION=13.0\nARG VLLM_VERSION=0.33.0\n",
+        ),
+    ],
+)
+def test_expand_matrix_rejects_invalid_pack_policy_inputs(
+    tmp_path,
+    backend,
+    rule_args,
+    dockerfile_text,
+):
+    pack = tmp_path / "pack"
+    _matrix(
+        pack,
+        [
+            {
+                "backend": backend,
+                "services": ["vllm"],
+                "platforms": ["linux/amd64"],
+                "args": rule_args,
+            },
+        ],
+    )
+    _dockerfile(pack, f"{backend}/Dockerfile.vllm", dockerfile_text)
+
+    result, output = _expand(pack, tmp_path, backend=backend, service="vllm")
+
+    assert result.returncode != 0
+    assert not output
+
+
+def test_expand_matrix_preserves_digest_and_port_base_image_through_freeze(tmp_path):
+    pinned_ref = (
+        "harbor.sourcefind.cn:5443/hcu/admin/base/vllm:"
+        "0.18.1-ubuntu22.04-dtk26.04-py310"
+        f"@sha256:{'a' * 64}"
+    )
+    rules = [
+        {
+            "backend": "dtk",
+            "services": ["vllm"],
+            "platforms": ["linux/amd64"],
+            "args": [
+                "DTK_VERSION=26.04",
+                "VLLM_VERSION=0.18.1",
+                f"VLLM_BASE_IMAGE={pinned_ref}",
+                "PACK_SQUASH=false",
+            ],
+        },
+    ]
+    contexts: list[Path] = []
+    for name in ("ws_a", "ws_b"):
+        ws = tmp_path / name
+        pack = ws / "pack"
+        _matrix(pack, rules)
+        _dockerfile(
+            pack,
+            "dtk/Dockerfile.vllm",
+            "ARG DTK_VERSION=26.04\n"
+            "ARG VLLM_VERSION=0.18.1\n"
+            "ARG VLLM_BASE_IMAGE=unused\n",
+        )
+        result, expanded = _expand(pack, ws, backend="dtk", service="vllm")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert len(expanded["build_jobs"]) == 1
+        job = expanded["build_jobs"][0]
+        assert job["preserve_base_layers"] is True
+        assert job["squash"] is False
+        assert job["base_image"] == pinned_ref
+        assert f"VLLM_BASE_IMAGE={pinned_ref}" in job["args"]
+        assert not any(arg.startswith("PACK_") for arg in job["args"])
+
+        matrix_path = ws / "matrix.json"
+        matrix_path.write_text(
+            json.dumps(
+                {
+                    "repository": "gpustack/runner",
+                    "build_jobs": expanded["build_jobs"],
+                    "manifest_jobs": expanded["manifest_jobs"],
+                },
+            ),
+            encoding="utf-8",
+        )
+        context_path = ws / "context.json"
+        cmd = [
+            "python3",
+            str(PACK_DIR / "collect_dependencies.py"),
+            "freeze",
+            "--matrix",
+            str(matrix_path),
+            "--mapping",
+            str(PACK_DIR / "dependencies.json"),
+            "--workflow-run",
+            "77",
+            "--source-revision",
+            "b" * 40,
+            "--output",
+            str(context_path),
+        ]
+        if contexts:
+            cmd.extend(["--previous", str(contexts[0])])
+        freeze = subprocess.run(  # noqa: S603
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert freeze.returncode == 0, freeze.stderr
+        contexts.append(context_path)
+
+    first = json.loads(contexts[0].read_text(encoding="utf-8"))
+    second = json.loads(contexts[1].read_text(encoding="utf-8"))
+    assert first == second
+    assert first["matrix"]["build_jobs"][0]["base_image"] == pinned_ref
+    assert first["matrix"]["build_jobs"][0]["squash"] is False
+
+
 @pytest.mark.parametrize(
     "backend,service",
-    [("musa", "vllm"), ("musa", "sglang"), ("cuda", "voxbox"), ("cann", "mindie")],
+    [("cuda", "voxbox"), ("cann", "mindie")],
 )
 def test_service_matrix_matches_the_existing_runtime(tmp_path, backend, service):
     catalog = json.loads((REPO_ROOT / "gpustack_runner/runner.py.json").read_text())

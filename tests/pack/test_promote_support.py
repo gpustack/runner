@@ -188,8 +188,35 @@ def test_cann_vllm_requires_matching_engine_and_ascend_plugin(
         ("hggc", "vllm", "0.33.0", "0.33.1+v0.1.0.ppu2.2.1", False),
         ("hggc", "vllm", "0.33.0", "0.33.0+cu130", False),
         ("hggc", "sglang", "0.5.23", "0.5.23+ppu2.2.1", False),
+        ("dtk", "vllm", "0.18.1", "0.18.1+das.opt1.dtk2604.torch210", True),
+        ("dtk", "vllm", "0.18.1", "0.18.1+dtk2604", True),
+        ("dtk", "vllm", "0.18.1", "0.18.1+dtk26.04", True),
+        ("dtk", "vllm", "0.18.1", "0.18.1+empty", True),
+        ("dtk", "sglang", "0.5.18", "0.5.18+das.opt1.dtk26041", True),
+        ("dtk", "sglang", "0.5.18", "0.5.18+dtk2604", True),
+        ("dtk", "sglang", "0.5.18", "0.5.18", True),
+        ("musa", "vllm", "0.10.0", "0.10.0+empty", True),
+        ("musa", "vllm", "0.10.0", "0.10.0+musa4.3.2", True),
+        ("musa", "vllm", "0.10.0", "0.10.0+musa432", True),
+        ("musa", "sglang", "0.5.18", "0.5.18+20261010", True),
+        ("musa", "sglang", "0.5.18", "0.5.18+musa5.2.2", True),
+        ("musa", "sglang", "0.5.18", "0.5.18", True),
+        ("dtk", "vllm", "0.18.1", "0.18.2+dtk2604", False),
+        ("dtk", "vllm", "0.18.1", "0.18.1rc1+dtk2604", False),
+        ("dtk", "vllm", "0.18.1", "0.18.1+rocm723", False),
+        ("dtk", "vllm", "0.18.1", "0.18.1+cu130", False),
+        ("dtk", "sglang", "0.5.18", "0.5.18+empty", False),
+        ("dtk", "sglang", "0.5.18", "0.5.18+20261010", False),
+        ("musa", "vllm", "0.10.0", "0.10.0+cu130", False),
+        ("musa", "vllm", "0.10.0", "0.10.0+dtk2604", False),
+        ("musa", "sglang", "0.5.18", "0.5.18+empty", False),
+        ("musa", "sglang", "0.5.18", "0.5.18+2026", False),
         ("cuda", "vllm", "0.33.0", "0.33.0+v0.1.0.ppu2.2.1", False),
+        ("cuda", "vllm", "0.18.1", "0.18.1+dtk2604", False),
+        ("cuda", "vllm", "0.10.0", "0.10.0+musa4.3.2", False),
+        ("cuda", "vllm", "0.10.0", "0.10.0+empty", False),
         ("cuda", "sglang", "0.5.23", "0.5.23+cu130", False),
+        ("cuda", "sglang", "0.5.18", "0.5.18+20261010", False),
     ],
 )
 def test_engine_local_suffix_promotion_is_scoped_to_backend_and_service(
@@ -348,6 +375,93 @@ def test_cann_runtime_alias_duplicate_detection():
                 engine="0.12.0",
                 plugin="0.12.0rc1",
                 platforms="linux/arm64",
+                status="prepared",
+            )
+        ),
+    )
+    with pytest.raises(promote_mod.PromoteSupportError, match="duplicate"):
+        promote_mod.parse_support(support, require_explicit=True)
+
+
+@pytest.mark.parametrize(
+    "backend, support_runtime, job_runtime, expected_promoted",
+    [
+        ("hggc", "13.0", "13.0.1", True),
+        ("dtk", "26.04", "26.04.1", True),
+        ("dtk", "25.04", "25.04.2", True),
+        ("musa", "4.3", "4.3.2", True),
+        ("musa", "5.2.2", "5.2", True),
+        ("cuda", "13.2", "13.2.1", True),
+        ("rocm", "7.2", "7.2.3", True),
+        ("musa", "4.3", "4.2.0", False),
+        ("dtk", "26.04", "25.04", False),
+    ],
+)
+def test_runtime_major_minor_normalization_promotes_across_backends(
+    backend,
+    support_runtime,
+    job_runtime,
+    expected_promoted,
+):
+    support = HEADER.format(
+        rows=_row(
+            backend=backend,
+            runtime=support_runtime,
+            service="vllm",
+            engine="0.18.1",
+            platforms="linux/amd64",
+            status="prepared",
+        ),
+    )
+    job = _job(
+        backend=backend,
+        backend_version=job_runtime,
+        service="vllm",
+        service_version="0.18.1",
+        platform="linux/amd64",
+        platform_tag=f"{backend}-{job_runtime}-vllm-linux-amd64",
+        tag=f"{backend}-{job_runtime}-vllm",
+    )
+    promoted = promote_mod.promote_support(
+        support,
+        [job],
+        {job["platform_tag"]: {"vllm": "0.18.1"}},
+    )
+    expected_status = "published" if expected_promoted else "prepared"
+    assert (
+        f"| {backend} | {support_runtime} | vllm | - | 0.18.1 | - | linux/amd64 | {expected_status} |"
+        in promoted
+    )
+
+
+@pytest.mark.parametrize(
+    "backend, runtime_a, runtime_b",
+    [
+        ("musa", "4.3", "4.3.2"),
+        ("dtk", "26.04", "26.04.1"),
+    ],
+)
+def test_runtime_major_minor_duplicate_detection_across_backends(
+    backend,
+    runtime_a,
+    runtime_b,
+):
+    support = HEADER.format(
+        rows=(
+            _row(
+                backend=backend,
+                runtime=runtime_a,
+                service="vllm",
+                engine="0.18.1",
+                platforms="linux/amd64",
+                status="prepared",
+            )
+            + _row(
+                backend=backend,
+                runtime=runtime_b,
+                service="vllm",
+                engine="0.18.1",
+                platforms="linux/amd64",
                 status="prepared",
             )
         ),

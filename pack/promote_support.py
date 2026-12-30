@@ -66,13 +66,12 @@ def version(value):
         raise PromoteSupportError(str(exc)) from exc
 
 
-def _runtime_version(backend: str, runtime: str) -> Version:
+def _runtime_version(runtime: str) -> Version:
     parsed = version(runtime)
-    if backend == "cann":
-        # CANN support rows use major.minor runtime lines (e.g. 8.3, 8.5), while
-        # catalog and matrix jobs may carry patch or rc suffixes (8.3.rc1, 8.5.0).
-        return Version(f"{parsed.major}.{parsed.minor}")
-    return parsed
+    # Support rows use major.minor runtime lines across all backends (e.g. 8.3,
+    # 13.0, 26.04, 4.3), while catalog entries and matrix jobs may carry patch
+    # or prerelease suffixes (8.3.rc1, 13.0.3, 25.04.2, 4.3.2).
+    return Version(f"{parsed.major}.{parsed.minor}")
 
 
 def canonical_variant(backend, variant):
@@ -187,7 +186,7 @@ def _explicit_records(text):
         record.update(platforms=_platforms(platforms), status=status)
         key = (
             *_key(record),
-            _runtime_version(record["backend"], runtime),
+            _runtime_version(runtime),
             tuple(sorted(record["platforms"])),
         )
         if key in seen:
@@ -250,24 +249,38 @@ def parse_support(text, *, require_explicit=False):
     return explicit + legacy
 
 
+# Backend+service-scoped PEP 440 local build suffixes accepted for promotion.
+# Upstream vLLM setup.py tags accelerator wheels (+cu130, +rocm723, +empty);
+# T-Head PPU tags vLLM/SGLang with +v<rel>.ppu<sdk>; Hygon DTK ships +das...
+# / +dtk... (and +empty for vLLM); Moore Threads MUSA uses +empty / +musa...
+# for vLLM and +YYYYMMDD / +musa... for SGLang.
+_LOCAL_ENGINE_SUFFIXES: dict[tuple[str, str], str] = {
+    ("cuda", "vllm"): r"cu[0-9]+",
+    ("rocm", "vllm"): r"rocm[0-9]+",
+    ("cann", "vllm"): r"empty",
+    ("hggc", "vllm"): r"v[0-9]+(\.[0-9]+)*\.ppu[0-9]+(\.[0-9]+)*",
+    ("hggc", "sglang"): r"v[0-9]+(\.[0-9]+)*\.ppu[0-9]+(\.[0-9]+)*",
+    (
+        "dtk",
+        "vllm",
+    ): r"(?:empty|das(?:[0-9]+)?(?:\.[a-z0-9]+)*|dtk(?:[0-9]+)?(?:\.[a-z0-9]+)*)",
+    (
+        "dtk",
+        "sglang",
+    ): r"(?:das(?:[0-9]+)?(?:\.[a-z0-9]+)*|dtk(?:[0-9]+)?(?:\.[a-z0-9]+)*)",
+    ("musa", "vllm"): r"(?:empty|musa(?:[0-9]+)?(?:\.[a-z0-9]+)*)",
+    ("musa", "sglang"): r"(?:[0-9]{8}|musa(?:[0-9]+)?(?:\.[a-z0-9]+)*)",
+}
+
+
 def _installed_engine_matches(job, installed):
     measured, expected = version(installed), version(job["service_version"])
     if measured == expected:
         return True
-    # Upstream vLLM setup.py adds accelerator build identifiers to releases;
-    # vllm-ascend builds with VLLM_TARGET_DEVICE=empty (e.g. 0.27.1+empty).
-    # T-Head PPU vendor builds tag both vLLM and SGLang with the vendor
-    # release and PPU SDK (e.g. 0.33.0+v0.1.0.ppu2.2.1).
     # Compare the public release without discarding rc/post/dev components.
-    services, suffix = {
-        "cuda": ({"vllm"}, r"cu[0-9]+"),
-        "rocm": ({"vllm"}, r"rocm[0-9]+"),
-        "cann": ({"vllm"}, r"empty"),
-        "hggc": ({"vllm", "sglang"}, r"v[0-9]+(\.[0-9]+)*\.ppu[0-9]+(\.[0-9]+)*"),
-    }.get(job["backend"], (set(), None))
+    suffix = _LOCAL_ENGINE_SUFFIXES.get((job["backend"], job["service"]))
     return bool(
-        job["service"] in services
-        and suffix
+        suffix
         and expected.local is None
         and re.fullmatch(suffix, measured.local or "")
         and version(measured.public) == expected,
@@ -329,8 +342,8 @@ def promote_support(text, jobs, dependencies):
                 row["platform"]
                 for row in measured
                 if _key(row) == _key(record)
-                and _runtime_version(record["backend"], row["runtime"])
-                == _runtime_version(record["backend"], record["runtime"])
+                and _runtime_version(row["runtime"])
+                == _runtime_version(record["runtime"])
             }
             if record["status"] == "prepared" and set(record["platforms"]) <= covered:
                 lines[index] = re.sub(r"\bprepared(?=\s*\|\s*$)", "published", line)

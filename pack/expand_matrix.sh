@@ -7,11 +7,12 @@ INPUT_BACKEND="${INPUT_BACKEND:-"all"}"
 INPUT_TARGET=${INPUT_TARGET:-""}
 INPUT_FOR_RELEASE=${INPUT_FOR_RELEASE:-"false"}
 INPUT_RUNNER_PROFILE=${INPUT_RUNNER_PROFILE:-"normal"}
-INPUT_WORKSPACE="${INPUT_WORKSPACE:-"$(dirname "${BASH_SOURCE[0]}")"}"
+SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+INPUT_WORKSPACE="${INPUT_WORKSPACE:-"${SCRIPT_DIR}"}"
 INPUT_TEMPDIR="${INPUT_TEMPDIR:-"/tmp"}"
 
 if [[ -z "${INPUT_TARGET}" ]]; then
-    echo "[ERROR] No target specified. Please set the INPUT_TARGET input."
+    echo "[ERROR] No target specified. Please set the INPUT_TARGET input." >&2
     exit 1
 fi
 
@@ -23,255 +24,439 @@ echo "[INFO] Using workspace: ${MATRIX_WORKSPACE}"
 echo "[INFO] Using tempdir: ${INPUT_TEMPDIR}"
 echo "[INFO] Expanding matrix for backend: ${INPUT_BACKEND}, target: ${INPUT_TARGET}, for_release: ${INPUT_FOR_RELEASE}, runner_profile: ${INPUT_RUNNER_PROFILE}"
 
-# Filter the rules based on the backend input.
-RULES="$(yq '.[]' \
-    --output-format json \
-    --indent 0 \
-    "${MATRIX_WORKSPACE}/matrix.yaml")"
-if [[ "${INPUT_BACKEND}" != "all" ]]; then
-    RULES="$(printf '%s' "${RULES}" | jq -cr \
-        --arg backend "${INPUT_BACKEND}" \
-        '[.[] | select(.backend == $backend)]')"
-fi
+EXPAND_RESULT="$(
+    EXPAND_RESOLVER="${SCRIPT_DIR}/resolve_dockerfile.sh" \
+    EXPAND_MATRIX_FILE="${MATRIX_WORKSPACE}/matrix.yaml" \
+    INPUT_POST_OPERATION="${INPUT_POST_OPERATION}" \
+    INPUT_BACKEND="${INPUT_BACKEND}" \
+    INPUT_TARGET="${INPUT_TARGET}" \
+    INPUT_FOR_RELEASE="${INPUT_FOR_RELEASE}" \
+    INPUT_RUNNER_PROFILE="${INPUT_RUNNER_PROFILE}" \
+    INPUT_WORKSPACE="${INPUT_WORKSPACE}" \
+    INPUT_ARGS="${INPUT_ARGS:-}" \
+    INPUT_TAG="${INPUT_TAG:-}" \
+    python3 - <<'PY'
+from __future__ import annotations
 
-# Skip unsupported pairs before reading Dockerfile defaults.
-RULES="$(printf '%s' "${RULES}" | jq -cr \
-    --arg target "${INPUT_TARGET}" \
-    'map(select((.services // []) | index($target)))')"
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
 
-# Parse INPUT_ARGS once before iterating rules to avoid mutating it in the loop.
-EXTRA_ARGS_JSON="[]"
-if [[ -n "${INPUT_ARGS:-}" ]]; then
-    EXTRA_ARGS_JSON="$(printf '%s' "${INPUT_ARGS}" | jq -Rcs \
-        'split("\n") | map(split(" ")) | add | map(select(. != null and . != "null" and . != ""))')"
-fi
+PRIMARY_BACKENDS = frozenset({"cuda", "rocm", "cann"})
+FLAVOR_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]*\Z", re.ASCII)
+ARG_DECL_RE = re.compile(r"^ARG\s+([A-Za-z0-9_]+)(?:=(.*)|\s*)$")
+ASSIGNMENT_RE = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)=(.*)\Z", re.DOTALL)
+VAR_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+RESERVED_ENV_KEYS = frozenset(
+    {
+        "ORIGINAL_BACKEND_VERSION",
+        "BACKEND_VERSION",
+        "BACKEND_VARIANT",
+        "SERVICE_VERSION",
+        "TAG",
+        "TAG_X",
+        "TAG_XY",
+        "BASE_IMAGE",
+        "SERVICE_BASE_IMAGE",
+        "BACKEND_BASE_IMAGE",
+    }
+)
 
-# Resolve each rule's Dockerfile (honoring optional flavor) and merge its ARG defaults.
-RULE_COUNT="$(printf '%s' "${RULES}" | jq -r 'length')"
-for ((RULE_IDX = 0; RULE_IDX < RULE_COUNT; RULE_IDX++)); do
-    BACKEND="$(printf '%s' "${RULES}" | jq -r --argjson idx "${RULE_IDX}" '.[$idx].backend')"
-    FLAVOR="$(printf '%s' "${RULES}" | jq -r --argjson idx "${RULE_IDX}" '
-        .[$idx].flavor as $f
-        | if $f == null then ""
-          elif ($f | type) == "string" and ($f | test("\\A[a-z0-9][a-z0-9_-]*\\z")) then $f
-          else error("Invalid Dockerfile flavor for rule " + ($idx | tostring))
-          end
-    ')"
-    DOCKERFILE="$("$(dirname "${BASH_SOURCE[0]}")/resolve_dockerfile.sh" \
-        "${INPUT_WORKSPACE}" "${BACKEND}" "${INPUT_TARGET}" "${INPUT_POST_OPERATION}" "${FLAVOR}")"
 
-    FULL_ARGS="$({ grep -E '^ARG[[:space:]]+[A-Za-z0-9_]+=.*' "${DOCKERFILE}" || true; } \
-        | sed -E 's/^ARG[[:space:]]+//;s/[[:space:]]+$//;s/="/=/;s/"$//' \
-        | jq -R 'select(length > 0)' | jq -cs .)"
+def _fail(message: str) -> None:
+    print(f"[ERROR] {message}", file=sys.stderr)
+    sys.exit(1)
 
-    RULES="$(printf '%s' "${RULES}" | jq -cr \
-        --argjson idx "${RULE_IDX}" \
-        --arg flavor "${FLAVOR}" \
-        --argjson extra_args "${EXTRA_ARGS_JSON}" \
-        --argjson full_args "${FULL_ARGS}" \
-        '.[$idx] |= (
-            {full_args: $full_args} + . + {
-                flavor: $flavor,
-                args: ((.args // []) + $extra_args)
-            }
-        )')"
-done
 
-# Iterate all items of rules to generate the matrix.
-MANIFEST_JOBS="{}"
-BUILD_JOBS="[]"
-for ((RULE_IDX = 0; RULE_IDX < RULE_COUNT; RULE_IDX++)); do
-    RULE="$(printf '%s' "${RULES}" | jq -c --argjson idx "${RULE_IDX}" '.[$idx]')"
+def _load_rules(matrix_file: Path) -> list[dict[str, Any]]:
+    proc = subprocess.run(
+        ["yq", ".[]", "--output-format", "json", "--indent", "0", str(matrix_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or "yq failed"
+        _fail(f"Failed to read {matrix_file}: {detail}")
+    try:
+        parsed = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        _fail(f"Invalid JSON from yq for {matrix_file}: {exc}")
+    if not isinstance(parsed, list):
+        _fail(f"Expected rule list in {matrix_file}")
+    return parsed
 
-    # Prepare shell-safe export statements in memory (no temp files on disk).
-    # Literal segments are quoted with jq @sh; only strict ${IDENT} references expand.
-    SHARED_ENV_EXPORTS="$(printf '%s' "${RULE}" | jq -r '
-        def shell_arg_value:
-            if . == "" then @sh
-            else
-                [
-                    while(length > 0;
-                        if test("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
-                            sub("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"; "")
-                        elif test("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
-                            .[(match("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").offset):]
-                        else
-                            ""
-                        end
-                    )
-                    | if test("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
-                        "\"\(match("\\A\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").string)\""
-                      elif test("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}") then
-                        .[:(match("\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}").offset)] | @sh
-                      else
-                        @sh
-                      end
-                ] | join("")
-            end;
-        (.full_args + .args)
-        | map(
-            if test("\\A[A-Za-z_][A-Za-z0-9_]*=.*\\z"; "m") then
-                capture("\\A(?<k>[A-Za-z_][A-Za-z0-9_]*)=(?<v>.*)\\z"; "m")
-                | "export \(.k)=\(.v | shell_arg_value)"
-            else
-                error("Invalid build arg assignment: " + .)
-            end
-          )
-        | .[]
-    ')"
 
-    # Extract backend and flavor.
-    BACKEND="$(printf '%s' "${RULE}" | jq -cr '.backend')"
-    BACKEND_UPPER="$(printf '%s' "${BACKEND}" | tr '[:lower:]' '[:upper:]')"
-    FLAVOR="$(printf '%s' "${RULE}" | jq -r '.flavor // ""')"
-    BACKEND_VARIANT_EXPORT=""
-    if [[ "${BACKEND}" == "cann" ]]; then
-        BACKEND_VARIANT_EXPORT="export BACKEND_VARIANT=\"\${${BACKEND_UPPER}_ARCHS:-}\""
-    fi
-    # Extract args.
-    ARGS="$(printf '%s' "${RULE}" | jq -cr '.args')"
+def _parse_extra_args(raw: str) -> list[str]:
+    if not raw:
+        return []
+    result: list[str] = []
+    for line in raw.split("\n"):
+        for token in line.split(" "):
+            if token and token != "null":
+                result.append(token)
+    return result
 
-    # Prepare tag prefix/suffix.
-    TAG_PREFIX="${BACKEND}\${BACKEND_VERSION}-"
-    if [[ "${BACKEND}" == "cann" ]]; then
-        TAG_PREFIX="${TAG_PREFIX}\${${BACKEND_UPPER}_ARCHS}-"
-    fi
-    TAG_SUFFIX="-dev"
-    if [[ "${INPUT_FOR_RELEASE}" == "true" ]]; then
-        TAG_SUFFIX=""
-    fi
 
-    # For service packing.
+def _validate_flavor(raw_flavor: Any, rule_idx: int) -> str:
+    if raw_flavor is None:
+        return ""
+    if isinstance(raw_flavor, str) and FLAVOR_RE.fullmatch(raw_flavor):
+        return raw_flavor
+    _fail(f"Invalid Dockerfile flavor for rule {rule_idx}")
+    return ""
 
-    # Iterate all services of the item.
-    SERVICES=($(printf '%s' "${RULE}" | jq -cr '(.services[])?'))
-    if [[ "${#SERVICES[@]}" -eq 0 ]]; then
-        echo "[WARN] No services defined for backend '${BACKEND}', skipping..."
-        continue
-    fi
-    for SERVICE in "${SERVICES[@]}"; do
-        SERVICE_UPPER="$(printf '%s' "${SERVICE}" | tr '[:lower:]' '[:upper:]')"
-        if [[ "${INPUT_TARGET}" != "${SERVICE}" ]]; then
-            echo "[INFO] Skipping build service '${SERVICE}' for backend '${BACKEND}' as input target '${INPUT_TARGET}'..."
+
+def _resolve_dockerfile(
+    resolver: str,
+    workspace: str,
+    backend: str,
+    target: str,
+    post_operation: str,
+    flavor: str,
+) -> Path:
+    proc = subprocess.run(
+        ["bash", resolver, workspace, backend, target, post_operation, flavor],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        elif proc.stdout:
+            sys.stderr.write(proc.stdout)
+        sys.exit(proc.returncode or 1)
+    return Path(proc.stdout.strip())
+
+
+def _parse_dockerfile_args(
+    dockerfile: Path,
+) -> tuple[list[str], list[tuple[str, str | None]]]:
+    full_args: list[str] = []
+    arg_decls: list[tuple[str, str | None]] = []
+    for line in dockerfile.read_text(encoding="utf-8").splitlines():
+        match = ARG_DECL_RE.match(line)
+        if not match:
             continue
-        fi
-        # Evaluate per-rule env in an isolated bash -eo pipefail subprocess (stdin, no temp files).
-        DEDICATED_ENV_SCRIPT="$(
-            cat <<EOT
-set -eo pipefail
-unset ORIGINAL_BACKEND_VERSION BACKEND_VERSION BACKEND_VARIANT SERVICE_VERSION TAG TAG_X TAG_XY
-BACKEND_VARIANT=""
-${SHARED_ENV_EXPORTS}
-export ORIGINAL_BACKEND_VERSION="\${${BACKEND_UPPER}_VERSION:-}"
-IFS="." read -r BV_MAJOR BV_MINOR BV_PATCH BV_POST <<<"\${ORIGINAL_BACKEND_VERSION}"
-export BACKEND_VERSION="\${BV_MAJOR}.\${BV_MINOR}"
-${BACKEND_VARIANT_EXPORT}
-export SERVICE_VERSION="\${${SERVICE_UPPER}_VERSION:-}"
-IFS="." read -r SV_MAJOR SV_MINOR SV_PATCH SV_POST_RELEASE <<<"\${SERVICE_VERSION}"
-if [[ -z "\${SV_PATCH}" ]]; then
-    SV_PATCH=0
-fi
-export SERVICE_VERSION_MAJOR="\${SV_MAJOR}"
-export SERVICE_VERSION_MINOR="\${SV_MINOR}"
-export SERVICE_VERSION_PATCH="\${SV_PATCH}"
-export SERVICE_VERSION_POST_RELEASE="\${SV_POST_RELEASE}"
-export TAG="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION}"
-export TAG_X="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}"
-export TAG_XY="${TAG_PREFIX}${SERVICE}\${SERVICE_VERSION_MAJOR}.\${SERVICE_VERSION_MINOR}"
-jq -cn \
-    --arg original_backend_version "\${ORIGINAL_BACKEND_VERSION}" \
-    --arg backend_version "\${BACKEND_VERSION}" \
-    --arg backend_variant "\${BACKEND_VARIANT}" \
-    --arg service_version "\${SERVICE_VERSION}" \
-    --arg tag "\${TAG}" \
-    --arg tag_x "\${TAG_X}" \
-    --arg tag_xy "\${TAG_XY}" \
-    '{
-        original_backend_version: \$original_backend_version,
-        backend_version: \$backend_version,
-        backend_variant: \$backend_variant,
-        service_version: \$service_version,
-        tag: \$tag,
-        tag_x: \$tag_x,
-        tag_xy: \$tag_xy
-    }'
-EOT
-        )"
-        RESOLVED_ENV="$(printf '%s\n' "${DEDICATED_ENV_SCRIPT}" | bash -eo pipefail -s)"
-        ORIGINAL_BACKEND_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.original_backend_version')"
-        BACKEND_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.backend_version')"
-        BACKEND_VARIANT="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.backend_variant')"
-        SERVICE_VERSION="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.service_version')"
-        TAG="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag' | tr '[:upper:]' '[:lower:]')"
-        if [[ -n "${INPUT_TAG:-}" ]] && [[ "${INPUT_TAG}" != "${TAG}"* ]]; then
-            echo "[INFO] Skipping build tag '${TAG}${TAG_SUFFIX}' for backend '${BACKEND}' service '${SERVICE}' as input tag '${INPUT_TAG}'..."
+        key = match.group(1)
+        raw_val = match.group(2)
+        if raw_val is None:
+            arg_decls.append((key, None))
             continue
-        fi
-        TAG_X="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag_x' | tr '[:upper:]' '[:lower:]')"
-        TAG_XY="$(printf '%s' "${RESOLVED_ENV}" | jq -r '.tag_xy' | tr '[:upper:]' '[:lower:]')"
-        # Generate.
-        MANIFEST_JOBS="$(printf '%s' "${MANIFEST_JOBS}" | jq -cr \
-            --arg tag "${TAG}${TAG_SUFFIX}" \
-            '{($tag): []} + .')"
-        # Iterate all platforms of the item.
-        PLATFORMS=($(printf '%s' "${RULE}" | jq -cr '(.platforms[])?'))
-        if [[ "${#PLATFORMS[@]}" -eq 0 ]]; then
-            PLATFORMS=("linux/amd64" "linux/arm64")
-        fi
-        for PLATFORM in "${PLATFORMS[@]}"; do
-            IFS="/" read -r OS ARCH VARIANT <<<"${PLATFORM}"
-            PLATFORM_TAG="${TAG}-${OS}-${ARCH}"
-            if [[ -n "${INPUT_TAG:-}" ]] && [[ "${PLATFORM_TAG}" != "${INPUT_TAG}"* ]]; then
-                echo "[INFO] Skipping build tag '${PLATFORM_TAG}' for backend '${BACKEND}' service '${SERVICE}' as input tag '${INPUT_TAG}'..."
+        val = raw_val.rstrip()
+        if val.startswith('"'):
+            val = val[1:]
+        if val.endswith('"'):
+            val = val[:-1]
+        full_args.append(f"{key}={val}")
+        arg_decls.append((key, val))
+    return full_args, arg_decls
+
+
+def _split_assignment(item: Any) -> tuple[str, str]:
+    if not isinstance(item, str):
+        _fail(f"Invalid build arg assignment: {item}")
+    match = ASSIGNMENT_RE.match(item)
+    if not match:
+        _fail(f"Invalid build arg assignment: {item}")
+    return match.group(1), match.group(2)
+
+
+def _parse_bool_arg(key: str, value: str, backend: str) -> bool:
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    _fail(
+        f"Invalid {key} value '{value}' for backend '{backend}' "
+        "(expected 'true' or 'false')"
+    )
+    return False
+
+
+def _parse_rule_policy(
+    backend: str,
+    merged_args: list[Any],
+    post_operation: str,
+) -> tuple[bool, bool, list[str]]:
+    default_preserve = (post_operation == "") and (backend not in PRIMARY_BACKENDS)
+    parsed_preserve: bool | None = None
+    parsed_squash: bool | None = None
+    docker_args: list[str] = []
+
+    for item in merged_args:
+        key, value = _split_assignment(item)
+        if key == "PACK_PRESERVE_BASE_LAYERS":
+            parsed_preserve = _parse_bool_arg(key, value, backend)
+        elif key == "PACK_SQUASH":
+            parsed_squash = _parse_bool_arg(key, value, backend)
+        elif key.startswith("PACK_"):
+            _fail(f"Unknown PACK_* control arg '{key}' for backend '{backend}'")
+        else:
+            docker_args.append(item)
+
+    preserve_base_layers = (
+        parsed_preserve if parsed_preserve is not None else default_preserve
+    )
+    squash = parsed_squash if parsed_squash is not None else preserve_base_layers
+    if squash and not preserve_base_layers:
+        _fail(
+            f"Invalid policy for backend '{backend}': "
+            "PACK_SQUASH=true requires preserve_base_layers=true"
+        )
+    return preserve_base_layers, squash, docker_args
+
+
+def _interpolate_vars(raw_value: str, env: dict[str, str]) -> str:
+    return VAR_REF_RE.sub(lambda match: env.get(match.group(1), ""), raw_value)
+
+
+def _split_dot_fields(value: str, count: int) -> list[str]:
+    parts = value.split(".", count - 1) if value else []
+    while len(parts) < count:
+        parts.append("")
+    return parts
+
+
+def main() -> None:
+    resolver = os.environ["EXPAND_RESOLVER"]
+    matrix_file = Path(os.environ["EXPAND_MATRIX_FILE"])
+    post_operation = os.environ.get("INPUT_POST_OPERATION", "")
+    input_backend = os.environ.get("INPUT_BACKEND", "all")
+    input_target = os.environ["INPUT_TARGET"]
+    input_for_release = os.environ.get("INPUT_FOR_RELEASE", "false")
+    input_runner_profile = os.environ.get("INPUT_RUNNER_PROFILE", "normal")
+    input_workspace = os.environ["INPUT_WORKSPACE"]
+    input_args = os.environ.get("INPUT_ARGS", "")
+    input_tag = os.environ.get("INPUT_TAG", "")
+
+    raw_rules = _load_rules(matrix_file)
+    rules = [
+        rule
+        for rule in raw_rules
+        if (input_backend == "all" or rule.get("backend") == input_backend)
+        and input_target in (rule.get("services") or [])
+    ]
+    extra_args = _parse_extra_args(input_args)
+
+    enriched_rules: list[dict[str, Any]] = []
+    manifest_jobs: dict[str, list[str]] = {}
+    build_jobs: list[dict[str, Any]] = []
+    logs: list[str] = []
+
+    tag_suffix = "" if input_for_release == "true" else "-dev"
+    base_process_env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("PACK_") and key not in RESERVED_ENV_KEYS
+    }
+
+    for rule_idx, rule in enumerate(rules):
+        backend = str(rule.get("backend", ""))
+        backend_upper = backend.upper()
+        flavor = _validate_flavor(rule.get("flavor"), rule_idx)
+        dockerfile = _resolve_dockerfile(
+            resolver,
+            input_workspace,
+            backend,
+            input_target,
+            post_operation,
+            flavor,
+        )
+        full_args, arg_decls = _parse_dockerfile_args(dockerfile)
+        merged_args = list(rule.get("args") or []) + extra_args
+        preserve_base_layers, squash, docker_args = _parse_rule_policy(
+            backend,
+            merged_args,
+            post_operation,
+        )
+
+        # Validate every Dockerfile ARG declaration and strip any PACK_* key.
+        filtered_arg_decls: list[tuple[str, str | None]] = []
+        for key, val in arg_decls:
+            if val is not None:
+                key, val = _split_assignment(f"{key}={val}")
+            else:
+                key, _ = _split_assignment(f"{key}=")
+            if not key.startswith("PACK_"):
+                filtered_arg_decls.append((key, val))
+        parsed_docker_args = [_split_assignment(item) for item in docker_args]
+        override_map: dict[str, str] = {}
+        for key, raw_val in parsed_docker_args:
+            override_map[key] = raw_val
+
+        enriched_rule = {
+            "full_args": full_args,
+            **rule,
+            "flavor": flavor,
+            "args": docker_args,
+        }
+        enriched_rules.append(enriched_rule)
+
+        services = list(rule.get("services") or [])
+        if not services:
+            logs.append(f"[WARN] No services defined for backend '{backend}', skipping...")
+            continue
+
+        for service in services:
+            service_upper = service.upper()
+            if input_target != service:
+                logs.append(
+                    f"[INFO] Skipping build service '{service}' for backend '{backend}' "
+                    f"as input target '{input_target}'..."
+                )
                 continue
-            fi
-            PLATFORM_TAG_X="${TAG_X}-${OS}-${ARCH}"
-            PLATFORM_TAG_XY="${TAG_XY}-${OS}-${ARCH}"
-            RUNNER="ubuntu-24.04"
-            if [[ "${PLATFORM}" == "linux/arm64" ]]; then
-                RUNNER="ubuntu-24.04-arm"
-            fi
-            if [[ "${INPUT_RUNNER_PROFILE}" != "normal" ]]; then
-                RUNNER="${RUNNER}-${INPUT_RUNNER_PROFILE}"
-            fi
-            # Generate.
-            MANIFEST_JOBS="$(printf '%s' "${MANIFEST_JOBS}" | jq -cr \
-                --arg tag "${TAG}${TAG_SUFFIX}" \
-                --arg platform_tag "${PLATFORM_TAG}" \
-                '.[$tag] += [$platform_tag]')"
-            BUILD_JOBS="$(printf '%s' "${BUILD_JOBS}" | jq -cr \
-                --arg backend "${BACKEND}" \
-                --arg backend_version "${BACKEND_VERSION}" \
-                --arg backend_variant "${BACKEND_VARIANT}" \
-                --arg service "${SERVICE}" \
-                --arg service_version "${SERVICE_VERSION}" \
-                --arg platform "${PLATFORM}" \
-                --arg platform_tag "${PLATFORM_TAG}" \
-                --arg tag "${TAG}${TAG_SUFFIX}" \
-                --arg flavor "${FLAVOR}" \
-                --argjson args "${ARGS}" \
-                --arg runner "${RUNNER}" \
-                --argjson platform_tag_cache "[\"${PLATFORM_TAG}\",\"${PLATFORM_TAG_XY}\",\"${PLATFORM_TAG_X}\"]" \
-                --arg original_backend_version "${ORIGINAL_BACKEND_VERSION}" \
-                '[{
-                    backend: $backend,
-                    backend_version: $backend_version,
-                    backend_variant: $backend_variant,
-                    service: $service,
-                    service_version: $service_version,
-                    platform: $platform,
-                    platform_tag: $platform_tag,
-                    tag: $tag,
-                    flavor: $flavor,
-                    args: $args,
-                    runner: $runner,
-                    platform_tag_cache: $platform_tag_cache,
-                    original_backend_version: $original_backend_version,
-                    deprecated: false,
-                  }] + .')"
-        done
-    done
-done
+
+            # Evaluate per-rule env in isolation; never leak across rules or via shell.
+            # Apply overrides at their Dockerfile ARG declaration sites (BuildKit order)
+            # so dependent ARG defaults interpolate overridden values.
+            env = dict(base_process_env)
+            env.pop(f"{service_upper}_BASE_IMAGE", None)
+            env.pop(f"{backend_upper}_BASE_IMAGE", None)
+            declared_keys: set[str] = set()
+            for key, raw_val in filtered_arg_decls:
+                first_decl = key not in declared_keys
+                declared_keys.add(key)
+                if key in override_map:
+                    if first_decl:
+                        env[key] = _interpolate_vars(override_map[key], env)
+                elif raw_val is not None:
+                    env[key] = _interpolate_vars(raw_val, env)
+            for key, raw_val in parsed_docker_args:
+                if key not in declared_keys:
+                    env[key] = _interpolate_vars(raw_val, env)
+
+            service_base_image = env.get(f"{service_upper}_BASE_IMAGE", "")
+            backend_base_image = env.get(f"{backend_upper}_BASE_IMAGE", "")
+            if (
+                service_base_image
+                and backend_base_image
+                and service_base_image != backend_base_image
+            ):
+                _fail(
+                    f"Conflicting base image args: "
+                    f"{service_upper}_BASE_IMAGE='{service_base_image}' and "
+                    f"{backend_upper}_BASE_IMAGE='{backend_base_image}'"
+                )
+            base_image = service_base_image or backend_base_image
+
+            original_backend_version = env.get(f"{backend_upper}_VERSION", "")
+            bv_major, bv_minor, _, _ = _split_dot_fields(original_backend_version, 4)
+            backend_version = f"{bv_major}.{bv_minor}"
+            backend_variant = (
+                env.get(f"{backend_upper}_ARCHS", "") if backend == "cann" else ""
+            )
+
+            service_version = env.get(f"{service_upper}_VERSION", "")
+            sv_major, sv_minor, sv_patch, _ = _split_dot_fields(service_version, 4)
+            if not sv_patch:
+                sv_patch = "0"
+
+            tag_prefix = f"{backend}{backend_version}-"
+            if backend == "cann":
+                tag_prefix = f"{tag_prefix}{env.get(f'{backend_upper}_ARCHS', '')}-"
+
+            tag = f"{tag_prefix}{service}{service_version}".lower()
+            if input_tag and not input_tag.startswith(tag):
+                logs.append(
+                    f"[INFO] Skipping build tag '{tag}{tag_suffix}' for backend '{backend}' "
+                    f"service '{service}' as input tag '{input_tag}'..."
+                )
+                continue
+
+            if preserve_base_layers and (
+                not base_image
+                or base_image.startswith("-")
+                or any(ch.isspace() for ch in base_image)
+            ):
+                _fail(
+                    f"Invalid or missing base_image '{base_image}' for backend '{backend}' "
+                    f"service '{service}' with preserve_base_layers=true."
+                )
+
+            tag_x = f"{tag_prefix}{service}{sv_major}".lower()
+            tag_xy = f"{tag_prefix}{service}{sv_major}.{sv_minor}".lower()
+
+            full_tag = f"{tag}{tag_suffix}"
+            manifest_jobs.setdefault(full_tag, [])
+
+            platforms = list(rule.get("platforms") or [])
+            if not platforms:
+                platforms = ["linux/amd64", "linux/arm64"]
+
+            for platform in platforms:
+                parts = platform.split("/", 2)
+                os_name = parts[0] if len(parts) > 0 else ""
+                arch = parts[1] if len(parts) > 1 else ""
+                platform_tag = f"{tag}-{os_name}-{arch}"
+                if input_tag and not platform_tag.startswith(input_tag):
+                    logs.append(
+                        f"[INFO] Skipping build tag '{platform_tag}' for backend '{backend}' "
+                        f"service '{service}' as input tag '{input_tag}'..."
+                    )
+                    continue
+
+                platform_tag_x = f"{tag_x}-{os_name}-{arch}"
+                platform_tag_xy = f"{tag_xy}-{os_name}-{arch}"
+                runner = "ubuntu-24.04-arm" if platform == "linux/arm64" else "ubuntu-24.04"
+                if input_runner_profile != "normal":
+                    runner = f"{runner}-{input_runner_profile}"
+
+                manifest_jobs[full_tag].append(platform_tag)
+                build_jobs.insert(
+                    0,
+                    {
+                        "backend": backend,
+                        "backend_version": backend_version,
+                        "backend_variant": backend_variant,
+                        "service": service,
+                        "service_version": service_version,
+                        "platform": platform,
+                        "platform_tag": platform_tag,
+                        "tag": full_tag,
+                        "flavor": flavor,
+                        "args": docker_args,
+                        "runner": runner,
+                        "platform_tag_cache": [
+                            platform_tag,
+                            platform_tag_xy,
+                            platform_tag_x,
+                        ],
+                        "original_backend_version": original_backend_version,
+                        "preserve_base_layers": preserve_base_layers,
+                        "squash": squash,
+                        "base_image": base_image,
+                        "deprecated": False,
+                    },
+                )
+
+    print(
+        json.dumps(
+            {
+                "rules": enriched_rules,
+                "build_jobs": build_jobs,
+                "manifest_jobs": manifest_jobs,
+                "logs": logs,
+            },
+            separators=(",", ":"),
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
+PY
+)"
+
+printf '%s' "${EXPAND_RESULT}" | jq -r '.logs[]'
+RULES="$(printf '%s' "${EXPAND_RESULT}" | jq -cr '.rules')"
+BUILD_JOBS="$(printf '%s' "${EXPAND_RESULT}" | jq -cr '.build_jobs')"
+MANIFEST_JOBS="$(printf '%s' "${EXPAND_RESULT}" | jq -cr '.manifest_jobs')"
 
 # Export variables.
 export RULES
@@ -281,64 +466,12 @@ export MANIFEST_JOBS
 # Review the generated matrix.
 echo "[INFO]: Generated Matrix:"
 echo "build_jobs="
-# Example
-# [
-#  {
-#    "backend": "cuda",
-#    "backend_version": "12.6",
-#    "backend_variant": "",
-#    "service": "vllm",
-#    "service_version": "0.9.2",
-#    "platform": "linux/arm64",
-#    "platform_tag": "cuda12.6-vllm0.9.2-linux-arm64",
-#    "tag": "cuda12.6-vllm0.9.2",
-#    "flavor": "",
-#    "args": [
-#      "CUDA_VERSION=12.6.3"
-#    ],
-#    "runner": "ubuntu-24.04-arm",
-#    "platform_tag_cache": [
-#      "cuda12.6-vllm0.9.2-linux-arm64",
-#      "cuda12.6-vllm0.9-linux-arm64",
-#      "cuda12.6-vllm0-linux-arm64",
-#    ],
-#    "original_backend_version": "12.6.3",
-#    "deprecated": false
-#  },
-#  {
-#    "backend": "cuda",
-#    "backend_version": "12.6",
-#    "backend_variant": "",
-#    "service": "vllm",
-#    "service_version": "0.9.2",
-#    "platform": "linux/amd64",
-#    "platform_tag": "cuda12.6-vllm0.9.2-linux-amd64",
-#    "tag": "cuda12.6-vllm0.9.2",
-#    "flavor": "",
-#    "args": [
-#      "CUDA_VERSION=12.6.3"
-#    ],
-#    "runner": "ubuntu-24.04",
-#    "platform_tag_cache": [
-#      "cuda12.6-vllm0.9.2-linux-amd64",
-#      "cuda12.6-vllm0.9-linux-amd64",
-#      "cuda12.6-vllm0-linux-amd64",
-#    ],
-#    "original_backend_version": "12.6.3",
-#    "deprecated": false
-#  }
-# ]
 echo "${BUILD_JOBS}" | jq -r '.'
 echo "manifest_jobs="
-# Example
-# {
-#  "cuda12.6-vllm0.9.2-dev": [
-#    "cuda12.6-vllm0.9.2-linux-amd64",
-#    "cuda12.6-vllm0.9.2-linux-arm64"
-#  ]
-# }
 echo "${MANIFEST_JOBS}" | jq -r '.'
 
 # Export the build_jobs/manifest_jobs to GH output.
-echo "build_jobs=${BUILD_JOBS}" >>"$GITHUB_OUTPUT" || true
-echo "manifest_jobs=${MANIFEST_JOBS}" >>"$GITHUB_OUTPUT" || true
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "build_jobs=${BUILD_JOBS}" >>"${GITHUB_OUTPUT}" || true
+    echo "manifest_jobs=${MANIFEST_JOBS}" >>"${GITHUB_OUTPUT}" || true
+fi
