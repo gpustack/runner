@@ -94,7 +94,7 @@ Rows with the same identity and platform set must be unique.
 | hggc | 13.0 | sglang | - | 0.5.23 | - | linux/amd64 | published |
 | hggc | 13.0 | sglang | - | 1.0.0 | - | linux/amd64 | published |
 | dtk | 26.10 | vllm | - | 0.28.1 | - | linux/amd64 | published |
-| dtk | 26.04 | sglang | - | 0.5.18 | - | linux/amd64 | prepared |
+| dtk | 26.04 | sglang | - | 0.5.18 | - | linux/amd64 | published |
 | musa | 5.2 | vllm | - | 0.28.0 | - | linux/amd64 | published |
 | musa | 4.3 | sglang | - | 0.5.16 | - | linux/amd64 | prepared |
 <!-- runner-support-records:end -->
