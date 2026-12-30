@@ -5743,6 +5743,27 @@
   },
   {
     "backend": "musa",
+    "backend_version": "5.2",
+    "original_backend_version": "5.2.0",
+    "backend_variant": "",
+    "service": "vllm",
+    "service_version": "0.28.0",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:musa5.2-vllm0.28.0",
+    "deprecated": false,
+    "dependencies": {
+      "flashinfer-python": "0.2.7+musa",
+      "mooncake-transfer-engine": "0.3.13",
+      "ray": "2.48.0",
+      "torch": "2.11.0.post2+musa5.2.0",
+      "torch-musa": "2.11.0.post2+musa5.2.0",
+      "transformers": "5.15.0",
+      "vllm": "0.28.0",
+      "vllm-musa": "0.1.28"
+    }
+  },
+  {
+    "backend": "musa",
     "backend_version": "4.3",
     "original_backend_version": "4.3.2",
     "backend_variant": "",
