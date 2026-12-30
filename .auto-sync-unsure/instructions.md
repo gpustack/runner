@@ -64,8 +64,9 @@ Workspace and tool path rules:
   - Keep every `hggc`, `dtk`, and `musa` rule scoped to a single service (`services: ["vllm"]` or `services: ["sglang"]`) with `platforms: ["linux/amd64"]`.
   - Emit canonical ordered `args`: `<BACKEND>_VERSION=<original_backend_version>`, optional `PYTHON_VERSION=<major.minor>`, `<SERVICE>_VERSION=<engine_version>`, verified overlay args (`VLLM_OMNI_VERSION`, `VLLM_CACHE_DIT_VERSION`, `DTK_PYPI_INDEX`, `VLLM_LMCACHE_VERSION`), `<SERVICE>_BASE_IMAGE=<pinned_image_ref>`, and preserve any existing `PACK_PRESERVE_BASE_LAYERS` / `PACK_SQUASH` control args.
 - **Thin vendor Dockerfile & patch invariants (`pack/{hggc,dtk,musa}/Dockerfile.*`)**:
-  - Do NOT edit vendor Dockerfiles unless a verified release or `PACK_RUN_URL` requires a recipe/patch adaptation.
-  - Preserve `tini` SHA-256 verification and `ENTRYPOINT ["/usr/local/bin/tini", "--"]`.
+  - Whenever a `"ready"` subscription updates `<BACKEND>_VERSION`, `<SERVICE>_VERSION`, or `<SERVICE>_BASE_IMAGE` in `pack/matrix.yaml`, update the matching pre-FROM default `ARG` lines in `pack/<backend>/Dockerfile.<service>` in lockstep so Dockerfile defaults stay identical to `pack/matrix.yaml` (required by CI `test_vendor_recipes.py` and `validate_unsure_candidate.sh`).
+  - Keep all other Dockerfile changes minimal; review version-gated `ENV` flags when jumping major engine versions (for example, remove obsolete V0-era `VLLM_USE_V1=0` in `pack/musa/Dockerfile.vllm` when upgrading `musa/vllm` to a V1-default release like `0.28.0`), and do not touch Dockerfiles of `unchanged`/`blocked` subscriptions.
+  - Preserve `tini` SHA-256 verification and `ENTRYPOINT ["tini", "--"]`.
   - NEVER install heavyweight debug/build tools (`curl`, `wget`, `git`, `vim`, `nano`, `tmux`, `patch`, `tree`, `gcc`, `g++`, `make`, `cmake`) into thin vendor runtime layers.
   - Review any affected patches under `pack/hggc/patches/**`, `pack/dtk/patches/**`, or `pack/musa/patches/**` and record dispositions in `.auto-sync-unsure/proposal.json`.
 - **Support records (`docs/support-records.md`)**:
@@ -84,7 +85,7 @@ Workspace and tool path rules:
 Write valid UTF-8 JSON with no duplicate keys to `.auto-sync-unsure/proposal.json`:
 - `schema_version`: integer `1`
 - `summary`: concise non-empty string summarizing the run
-- `versions`: object mapping evaluated upstream IDs (`"musa-vllm"`, `"musa-sglang"`, `"hggc-vllm"`, `"hggc-sglang"`, `"dtk-vllm"`, `"dtk-sglang"`) to concise observed version or tag strings (optional keys may be omitted only for untouched out-of-scope backends)
+- `versions`: object mapping evaluated upstream IDs (`"musa-vllm"`, `"musa-sglang"`, `"hggc-vllm"`, `"hggc-sglang"`, `"dtk-vllm"`, `"dtk-sglang"`) to the **effective `pack/matrix.yaml` engine version** for each subscription (keep the checked-in `pack/matrix.yaml` version for `unchanged` or `blocked` subscriptions — NEVER put an unverified blocked upstream version in `versions`, because Loopwright renders `versions` diffs as `Updated` in the PR body)
 - `pack_run_url` (required when `PACK_RUN_URL` is set unless recorded in subscription `"sources"`/`"reason"`)
 - `subscriptions`: object keyed by all 6 subscription IDs (`hggc/vllm`, `hggc/sglang`, `dtk/vllm`, `dtk/sglang`, `musa/vllm`, `musa/sglang`), each containing:
   - `status`: `"ready" | "unchanged" | "blocked" | "failed"`

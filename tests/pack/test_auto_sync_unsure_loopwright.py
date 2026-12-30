@@ -517,24 +517,45 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
     assert live_res.returncode == 0, live_res.stderr + live_res.stdout
 
     # 2. Valid ready musa/sglang candidate passes WITH matching host receipt and FAILS WITHOUT it.
+    # Mutate matrix.yaml and Dockerfile.sglang dynamically to a synthetic future release so
+    # this test never breaks when live repository versions advance.
     base, cand = _copy_minimal_repo(tmp_path / "ready-case")
     digest = "sha256:" + "c" * 64
     pinned_ref = (
-        f"registry.mthreads.com/mcconline/sglang:v0.5.16-amd64-ph1-musa4.3.8@{digest}"
+        f"registry.mthreads.com/mcconline/sglang:v99.0.0-amd64-ph1-musa9.9.1@{digest}"
     )
 
     matrix_path = cand / "pack" / "matrix.yaml"
-    matrix_text = matrix_path.read_text(encoding="utf-8")
-    matrix_text = matrix_text.replace(
-        '      - "MUSA_VERSION=4.3.2"\n'
-        '      - "SGLANG_VERSION=0.5.7"\n'
-        '      - "SGLANG_BASE_IMAGE=registry.mthreads.com/mcconline/inference/sglang:v0.5.2-ph1-4.3.2-kuae2.1-1201"',
-        '      - "MUSA_VERSION=4.3.8"\n'
-        '      - "PYTHON_VERSION=3.10"\n'
-        '      - "SGLANG_VERSION=0.5.16"\n'
-        f'      - "SGLANG_BASE_IMAGE={pinned_ref}"',
+    matrix_doc = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
+    for rule in matrix_doc["rules"]:
+        if rule.get("backend") == "musa" and rule.get("services") == ["sglang"]:
+            rule["args"] = [
+                "MUSA_VERSION=9.9.1",
+                "PYTHON_VERSION=3.10",
+                "SGLANG_VERSION=99.0.0",
+                f"SGLANG_BASE_IMAGE={pinned_ref}",
+            ]
+            break
+    matrix_path.write_text(
+        yaml.safe_dump(matrix_doc, sort_keys=False),
+        encoding="utf-8",
     )
-    matrix_path.write_text(matrix_text, encoding="utf-8")
+
+    df_path = cand / "pack" / "musa" / "Dockerfile.sglang"
+    df_lines: list[str] = []
+    seen_from = False
+    for line in df_path.read_text(encoding="utf-8").splitlines():
+        if not seen_from and line.strip().upper().startswith("FROM "):
+            seen_from = True
+        if not seen_from and line.startswith("ARG MUSA_VERSION="):
+            df_lines.append("ARG MUSA_VERSION=9.9.1")
+        elif not seen_from and line.startswith("ARG SGLANG_VERSION="):
+            df_lines.append("ARG SGLANG_VERSION=99.0.0")
+        elif not seen_from and line.startswith("ARG SGLANG_BASE_IMAGE="):
+            df_lines.append(f"ARG SGLANG_BASE_IMAGE={pinned_ref}")
+        else:
+            df_lines.append(line)
+    df_path.write_text("\n".join(df_lines) + "\n", encoding="utf-8")
 
     support_path = cand / "docs" / "support-records.md"
     support_text = support_path.read_text(encoding="utf-8")
@@ -542,20 +563,21 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
     assert marker in support_text
     support_text = support_text.replace(
         marker,
-        f"| musa | 4.3 | sglang | - | 0.5.16 | - | linux/amd64 | prepared |\n{marker}",
+        f"| musa | 9.9 | sglang | - | 99.0.0 | - | linux/amd64 | prepared |\n{marker}",
     )
     support_path.write_text(support_text, encoding="utf-8")
 
     proposal_path = cand / ".auto-sync-unsure" / "proposal.json"
     proposal = json.loads(proposal_path.read_text(encoding="utf-8"))
+    proposal.setdefault("versions", {})["musa-sglang"] = "99.0.0"
     proposal["subscriptions"]["musa/sglang"] = {
         "status": "ready",
-        "runtime": "4.3",
-        "original_backend_version": "4.3.8",
-        "engine_version": "0.5.16",
+        "runtime": "9.9",
+        "original_backend_version": "9.9.1",
+        "engine_version": "99.0.0",
         "python_version": "3.10",
         "base_image": pinned_ref,
-        "reason": "Verified Intel/AMD MUSA SGLang 0.5.16 release.",
+        "reason": "Verified Intel/AMD MUSA SGLang 99.0.0 synthetic release.",
         "overlay_args": {},
         "patches": [],
         "sources": [
@@ -593,8 +615,8 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
                 "backend": "musa",
                 "service": "sglang",
                 "pinned_image_ref": pinned_ref,
-                "runtime_major_minor": "4.3",
-                "original_backend_version": "4.3.8",
+                "runtime_major_minor": "9.9",
+                "original_backend_version": "9.9.1",
             },
         )
         + "\n",
@@ -613,6 +635,51 @@ def test_validator_passes_live_repo_and_enforces_receipt_and_security_gates(
         check=False,
     )
     assert ok_res.returncode == 0, ok_res.stderr + ok_res.stdout
+
+    # Negative: Dockerfile pre-FROM ARG drift from pack/matrix.yaml is rejected.
+    saved_df = df_path.read_text(encoding="utf-8")
+    df_path.write_text(
+        saved_df.replace("ARG SGLANG_VERSION=99.0.0", "ARG SGLANG_VERSION=0.5.7"),
+        encoding="utf-8",
+    )
+    drift_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drift_res.returncode != 0
+    assert "pre-FROM ARG SGLANG_VERSION" in drift_res.stderr
+    df_path.write_text(saved_df, encoding="utf-8")
+
+    # Negative: advertising an unverified upstream version in proposal.versions for
+    # a blocked subscription is rejected.
+    saved_proposal = proposal_path.read_text(encoding="utf-8")
+    bad_prop = json.loads(saved_proposal)
+    bad_prop["versions"]["dtk-vllm"] = "0.28.1"
+    bad_prop["subscriptions"]["dtk/vllm"]["status"] = "blocked"
+    proposal_path.write_text(json.dumps(bad_prop, indent=2) + "\n", encoding="utf-8")
+    bad_ver_res = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR_PY_PATH)],
+        env={
+            **os.environ,
+            "LOOPWRIGHT_CANDIDATE_DIR": str(cand),
+            "LOOPWRIGHT_BASE_DIR": str(base),
+            "UNSURE_CHECK_EVIDENCE_DIR": str(valid_ev),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_ver_res.returncode != 0
+    assert "versions['dtk-vllm']" in bad_ver_res.stderr
+    proposal_path.write_text(saved_proposal, encoding="utf-8")
 
     # Negative: VENDOR_BACKEND_SCOPE=hggc rejects ready musa/sglang.
     scope_res = subprocess.run(

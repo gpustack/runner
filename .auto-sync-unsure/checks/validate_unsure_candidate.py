@@ -678,7 +678,9 @@ def _validate_matrix_and_recipes(
                 "ready dtk/vllm rule must pin both DTK_PYPI_INDEX and VLLM_LMCACHE_VERSION",
             )
 
-    # Validate thin vendor Dockerfiles preserve tini and never reintroduce -vanilla or heavy tools.
+    # Validate thin vendor Dockerfiles preserve tini, match matrix.yaml pre-FROM ARG defaults,
+    # and never reintroduce -vanilla or heavy tools.
+    pre_from_arg_re = re.compile(r"^\s*ARG\s+([A-Z][A-Z0-9_]*)=(.+?)\s*$")
     for backend in sorted(VENDOR_BACKENDS):
         for svc in VENDOR_SERVICES:
             df_path = candidate_dir / "pack" / backend / f"Dockerfile.{svc}"
@@ -699,6 +701,50 @@ def _validate_matrix_and_recipes(
             _require(
                 not FORBIDDEN_THIN_TOOLS_RE.search(df_text),
                 f"pack/{backend}/Dockerfile.{svc} installs forbidden build/debug tools",
+            )
+            pre_from_args: dict[str, str] = {}
+            for line in df_text.splitlines():
+                if line.strip().upper().startswith("FROM "):
+                    break
+                m_arg = pre_from_arg_re.match(line)
+                if m_arg is not None:
+                    pre_from_args[m_arg.group(1)] = m_arg.group(2)
+            arg_map = vendor_args_by_pair[(backend, svc)]
+            for key in (
+                f"{backend.upper()}_VERSION",
+                f"{svc.upper()}_VERSION",
+                f"{svc.upper()}_BASE_IMAGE",
+            ):
+                _require(
+                    pre_from_args.get(key) == arg_map.get(key),
+                    f"pack/{backend}/Dockerfile.{svc} pre-FROM ARG {key}={pre_from_args.get(key)!r} != pack/matrix.yaml {key}={arg_map.get(key)!r}",
+                )
+
+    # Validate top-level proposal.versions reflects effective pack/matrix.yaml versions
+    # (never advertising unverified blocked upstream versions as updated).
+    versions_map = proposal.get("versions")
+    if versions_map is not None:
+        _require(
+            isinstance(versions_map, dict)
+            and all(
+                isinstance(k, str) and isinstance(v, str)
+                for k, v in versions_map.items()
+            ),
+            ".auto-sync-unsure/proposal.json versions must be a string-to-string object",
+        )
+        for sub_id in SUBSCRIPTIONS:
+            backend, svc = sub_id.split("/", 1)
+            ver_key = f"{backend}-{svc}"
+            if ver_key not in versions_map:
+                continue
+            expected_ver = vendor_args_by_pair[(backend, svc)].get(
+                f"{svc.upper()}_VERSION",
+                "",
+            )
+            recorded_ver = versions_map[ver_key].removeprefix("v")
+            _require(
+                recorded_ver == expected_ver,
+                f".auto-sync-unsure/proposal.json versions[{ver_key!r}]={versions_map[ver_key]!r} must match effective pack/matrix.yaml {svc.upper()}_VERSION={expected_ver!r} (do not record unverified blocked upstream versions)",
             )
 
     # Validate expand_matrix.sh succeeds for every vendor backend/target if yq is available.

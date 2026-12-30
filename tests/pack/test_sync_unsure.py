@@ -1511,6 +1511,56 @@ def test_deduplication_and_patch_runtime_collision_and_downgrade(
 ) -> None:
     mod = _load_sync_module()
     repo = _setup_repo_copy(tmp_path)
+    # Isolate baseline support records and catalog from live repository version bumps.
+    (repo / "docs" / "support-records.md").write_text(
+        "<!-- runner-support-records:start -->\n"
+        "| Backend | Runtime | Service | Variant | Engine | Plugin | Platforms | Status |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| hggc | 13.0 | vllm | - | 0.33.0 | - | linux/amd64 | published |\n"
+        "| hggc | 13.0 | sglang | - | 0.5.23 | - | linux/amd64 | published |\n"
+        "| musa | 4.3 | sglang | - | 0.5.7 | - | linux/amd64 | published |\n"
+        "<!-- runner-support-records:end -->\n",
+        encoding="utf-8",
+    )
+    (repo / "docs" / "supported-runners.md").write_text(
+        "# Supported runners\n\n"
+        "### T-Head HGGC\n\n"
+        "| HGGC Version <br/> (Variant) | vLLM | SGLang |\n"
+        "|---|---|---|\n"
+        "| 13.0 | `0.33.0` | `0.5.23` |\n\n"
+        "### MThreads MUSA\n\n"
+        "| MUSA Version <br/> (Variant) | vLLM | SGLang |\n"
+        "|---|---|---|\n"
+        "| 4.3.2 | | `0.5.7` |\n",
+        encoding="utf-8",
+    )
+    (repo / "gpustack_runner" / "runner.py.json").write_text(
+        json.dumps(
+            [
+                {
+                    "backend": "hggc",
+                    "backend_version": "13.0",
+                    "service": "vllm",
+                    "service_version": "0.33.0",
+                },
+                {
+                    "backend": "hggc",
+                    "backend_version": "13.0",
+                    "service": "sglang",
+                    "service_version": "0.5.23",
+                },
+                {
+                    "backend": "musa",
+                    "backend_version": "4.3",
+                    "service": "sglang",
+                    "service_version": "0.5.7",
+                },
+            ],
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     crane_images = _happy_crane_images()
 
     # 1. hggc/vllm 0.33.0 is already published -> already_published
