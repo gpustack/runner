@@ -5379,6 +5379,29 @@
   },
   {
     "backend": "dtk",
+    "backend_version": "26.10",
+    "original_backend_version": "26.10",
+    "backend_variant": "",
+    "service": "vllm",
+    "service_version": "0.28.1",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:dtk26.10-vllm0.28.1",
+    "deprecated": false,
+    "dependencies": {
+      "flash-attn": "2.8.4+dtk2610.torch2110.2611140208.g38948d",
+      "lmcache": "0.5.6+dtk2610.torch2110.2610221358.g3e11e1",
+      "mooncake-transfer-engine": "0.3.14+dtk2610.2611121806.g7be218",
+      "nixl": "1.3.0+dtk2610.torch2110.2611111412.ge8c26d",
+      "ray": "2.60.0",
+      "runai-model-streamer": "0.15.7",
+      "torch": "2.11.0+dtk2610.2611121723.gc86da8",
+      "transformers": "5.23.0",
+      "vllm": "0.28.1+dtk2610.torch2110.2610191943.g29071f",
+      "vllm-router": "0.1.17"
+    }
+  },
+  {
+    "backend": "dtk",
     "backend_version": "26.04",
     "original_backend_version": "26.04",
     "backend_variant": "",
