@@ -1,457 +1,459 @@
-# Package logic:
-# 1. runtime stage:
-#    - Install tools.
-#    - Upgrade GCC if needed.
-#    - Install C buildkit.
-#    - Upgrade Python if needed.
-#    - Install Python buildkit.
-# 2. vllm stage:
-#    - Install vLLM Omni from the vendor index.
-#    - Patch vllm_omni and ray.
-#    - Postprocess, review installation.
+# syntax=docker/dockerfile:1
 
-# Argument usage:
-# - PYTHON_VERSION: Version of Python to use.
-# - CMAKE_MAX_JOBS: (PLACEHOLDER) Maximum number of jobs to use for CMake, default is empty,
-#   which means it will use the number of available CPU cores.
-# - HGGC_VERSION: Version of T-Head HGGC runtime environment to use.
-# - HGGC_VERSION_EXTRA: Extra version string for T-Head HGGC runtime environment to use.
-# - HGGC_ARCHS: (PLACEHOLDER) Arch variant list supports for this runtime environment.
-# - VLLM_VERSION: Version of vLLM to use.
-# - VLLM_TORCH_VERSION: (PLACEHOLDER) Version of Torch for vLLM to use.
-# - VLLM_OMNI_VERSION: Version of the T-Head PPU vLLM Omni to install from the vendor index.
-# - VLLM_CACHE_DIT_VERSION: Version of the PPU cache-dit to install in place of the omni
-#   wheel's upstream cache-dit pin, which the vendor index does not carry.
-# - HGGC_PYPI_INDEX: Vendor PyPI index serving the PPU wheels and their dependency closure.
-# - VLLM_BASE_IMAGE: Base (vanilla) image for vLLM, which already ships the T-Head HGGC
-#   SDK, Torch and vLLM. Defaults to the per-service vanilla image.
-ARG PYTHON_VERSION=3.12
-ARG CMAKE_MAX_JOBS
+# Thin vendor runner for T-Head HGGC (PPU) vLLM.
+# Adds SHA-256-verified static tini, Python interpreter alignment,
+# PPU vllm_omni/cache-dit overlay with OpenCV deduplication, and vllm_omni/ray patches.
+
 ARG HGGC_VERSION=13.0
-ARG HGGC_VERSION_EXTRA
-ARG HGGC_ARCHS
 ARG VLLM_VERSION=0.33.0
-ARG VLLM_TORCH_VERSION=2.13.0
-## The vendor meta-sdist re-matches the prebuilt PPU wheel at install time from the
-## base's CUDA_SDK_VER and Python, so the pin must stay aligned with the vanilla
-## base's own vllm+v0.1.0.ppu build and PPU SDK line.
+## The vendor meta-sdist re-matches the prebuilt PPU wheel at install time from
+## the base's CUDA_SDK_VER and Python, so the pin stays aligned with the base
+## image's vllm+v0.1.0.ppu build and PPU SDK line.
 ARG VLLM_OMNI_VERSION=0.33.0+v0.1.0.ppu2.2.1
-## The omni wheel's metadata pins upstream cache-dit==1.5.0, but the vendor index
-## ships only the PPU build of cache-dit 1.3.0, and the omni diffusion cache
-## backends import cache_dit at module level, so this pin installs explicitly.
+## The omni wheel's metadata pins upstream cache-dit==1.5.0, while the vendor
+## index ships only the PPU build of cache-dit 1.3.0; install the PPU pin explicitly.
 ARG VLLM_CACHE_DIT_VERSION=1.3.0+v0.1.0.ppu2.2.1
 ARG HGGC_PYPI_INDEX=https://pkg.flytiger-eco.com/artifactory/api/pypi/pypi_index/simple
-ARG VLLM_BASE_IMAGE=gpustack/runner:hggc${HGGC_VERSION}${HGGC_VERSION_EXTRA}-vllm${VLLM_VERSION}-python${PYTHON_VERSION}-vanilla
+ARG VLLM_BASE_IMAGE=ghcr.io/flytiger-eco/vllm-ppu-nightly:v0.33.0-20261123-cuda13.0.0-sdk2.2.1-c550c70
 
-# Stage Bake Runtime
-#
-# Example build command:
-#   docker build --progress=plain --platform=linux/amd64 --file=pack/hggc/Dockerfile.vllm --tag=gpustack/runner:hggc${HGGC_VERSION}-vllm${VLLM_VERSION}-python${PYTHON_VERSION}-linux-amd64 --target=runtime pack/hggc
-#
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
 
-FROM ${VLLM_BASE_IMAGE} AS runtime
-SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
-
-ARG TARGETPLATFORM
-ARG TARGETOS
 ARG TARGETARCH
 
-## Install tools
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    LANG='en_US.UTF-8' \
-    LANGUAGE='en_US:en' \
-    LC_ALL='en_US.UTF-8'
+## Static tini
 
 RUN <<EOF
-    # Tools
-
-    sed -i 's/mirrors.cloud.aliyuncs/mirrors.aliyun/g' \
-        /etc/apt/sources.list.d/ubuntu.sources || true
-
-    # Refresh
-    apt-get update -y && apt-get install -y --no-install-recommends \
-        software-properties-common apt-transport-https \
-        ca-certificates gnupg2 lsb-release gnupg-agent \
-      && apt-get update -y \
-      && add-apt-repository -y ppa:ubuntu-toolchain-r/test \
-      && apt-get update -y
-
-    # Install
-    apt-get install -y --no-install-recommends \
-        ca-certificates build-essential binutils bash openssl \
-        curl wget aria2 \
-        git git-lfs \
-        unzip xz-utils \
-        tzdata locales \
-        iproute2 iputils-ping ifstat net-tools dnsutils pciutils ipmitool \
-        procps sysstat htop \
-        tini vim jq bc tree
-
-    # Update locale
-    localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8
-
-    # Update timezone
-    rm -f /etc/localtime \
-        && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
-        && echo "Asia/Shanghai" > /etc/timezone \
-        && dpkg-reconfigure --frontend noninteractive tzdata
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/* \
-        && rm -rf /var/cache/apt
-EOF
-
-## Upgrade GCC if needed
-
-RUN <<EOF
-    # GCC
-
-    # Upgrade GCC if the Ubuntu version is lower than 21.04.
-    source /etc/os-release
-    if (( $(echo "${VERSION_ID} > 21.04" | bc -l) )); then
-        echo "Skipping GCC upgrade for ${VERSION_ID}..."
-        exit 0
+set -eu
+TINI_VERSION="v0.19.0"
+case "${TARGETARCH}" in
+    amd64)
+        TINI_SHA256="c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee"
+        ;;
+    arm64)
+        TINI_SHA256="eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa84a48b9"
+        ;;
+    *)
+        echo "[ERROR]: Unsupported TARGETARCH '${TARGETARCH}' for static tini installation" >&2
+        exit 1
+        ;;
+esac
+TINI_URL="https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini-static-${TARGETARCH}"
+TINI_OUT="${TINI_OUT:-/tini}"
+for attempt in 1 2 3; do
+    if wget -q -T 60 -O "${TINI_OUT}" "${TINI_URL}"; then
+        break
     fi
-
-    # Install
-    apt-get install -y --no-install-recommends \
-        gcc-11 g++-11 gfortran-11 gfortran
-
-    # Update alternatives
-    if [[ -f /etc/alternatives/gcov-dump ]]; then update-alternatives --remove-all gcov-dump; fi; update-alternatives --install /usr/bin/gcov-dump gcov-dump /usr/bin/gcov-dump-11 10
-    if [[ -f /etc/alternatives/lto-dump ]]; then update-alternatives --remove-all lto-dump; fi; update-alternatives --install /usr/bin/lto-dump lto-dump /usr/bin/lto-dump-11 10
-    if [[ -f /etc/alternatives/gcov ]]; then update-alternatives --remove-all gcov; fi; update-alternatives --install /usr/bin/gcov gcov /usr/bin/gcov-11 10
-    if [[ -f /etc/alternatives/gcc ]]; then update-alternatives --remove-all gcc; fi; update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-11 10
-    if [[ -f /etc/alternatives/gcc-nm ]]; then update-alternatives --remove-all gcc-nm; fi; update-alternatives --install /usr/bin/gcc-nm gcc-nm /usr/bin/gcc-nm-11 10
-    if [[ -f /etc/alternatives/cpp ]]; then update-alternatives --remove-all cpp; fi; update-alternatives --install /usr/bin/cpp cpp /usr/bin/cpp-11 10
-    if [[ -f /etc/alternatives/g++ ]]; then update-alternatives --remove-all g++; fi; update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-11 10
-    if [[ -f /etc/alternatives/gcc-ar ]]; then update-alternatives --remove-all gcc-ar; fi; update-alternatives --install /usr/bin/gcc-ar gcc-ar /usr/bin/gcc-ar-11 10
-    if [[ -f /etc/alternatives/gcov-tool ]]; then update-alternatives --remove-all gcov-tool; fi; update-alternatives --install /usr/bin/gcov-tool gcov-tool /usr/bin/gcov-tool-11 10
-    if [[ -f /etc/alternatives/gcc-ranlib ]]; then update-alternatives --remove-all gcc-ranlib; fi; update-alternatives --install /usr/bin/gcc-ranlib gcc-ranlib /usr/bin/gcc-ranlib-11 10
-    if [[ -f /etc/alternatives/gfortran ]]; then update-alternatives --remove-all gfortran; fi; update-alternatives --install /usr/bin/gfortran gfortran /usr/bin/gfortran-11 10
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/* \
-        && rm -rf /var/cache/apt
+    if [ "${attempt}" -eq 3 ]; then
+        echo "[ERROR]: Failed to download ${TINI_URL}" >&2
+        exit 1
+    fi
+    sleep 2
+done
+printf '%s  %s\n' "${TINI_SHA256}" "${TINI_OUT}" | sha256sum -c -
+chmod 0755 "${TINI_OUT}"
 EOF
 
-## Install C buildkit
+FROM ${VLLM_BASE_IMAGE} AS vllm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
-RUN <<EOF
-    # C buildkit
+COPY --from=tini-fetch /tini /usr/local/bin/tini
 
-    # Install
-    apt-get install -y --no-install-recommends \
-        make ninja-build pkg-config ccache
-    curl --retry 3 --retry-connrefused -fL "https://github.com/Kitware/CMake/releases/download/v3.31.7/cmake-3.31.7-linux-$(uname -m).tar.gz" | tar -zx -C /usr --strip-components 1
-
-    # Install dependencies
-    apt-get install -y --no-install-recommends \
-        perl-openssl-defaults perl yasm \
-        zlib1g zlib1g-dev libbz2-dev libffi-dev libgdbm-dev libgdbm-compat-dev \
-        openssl libssl-dev libsqlite3-dev lcov libomp-dev \
-        libblas-dev liblapack-dev libopenblas-dev libblas3 liblapack3 libhdf5-dev \
-        libxml2 libxslt1-dev libgmpxx4ldbl \
-        libncurses5-dev libreadline6-dev libsqlite3-dev \
-        liblzma-dev lzma lzma-dev tk-dev uuid-dev \
-        ffmpeg libjpeg-dev libpng-dev libtiff-dev libwebp-dev \
-        libnuma1 libnuma-dev libjemalloc-dev \
-        libgrpc-dev libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc \
-        libnl-route-3-200 libnl-3-200 libnl-3-dev  libnl-route-3-dev \
-        libibverbs1 libibverbs-dev \
-        libibumad3 libibumad-dev \
-        libtool \
-        ibverbs-providers libibverbs-dev \
-        openmpi-bin openmpi-common libopenmpi-dev
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/* \
-        && rm -rf /var/cache/apt
-EOF
-
-## Upgrade Python if needed
-
-ARG PYTHON_VERSION
-
-ENV PYTHON_VERSION=${PYTHON_VERSION}
+## Python
 
 RUN <<EOF
     # Python
+    # Keep python and python3 bound to the same environment so dependency collection
+    # (SELECT_INTERPRETER) never sees ambiguous interpreters on PATH.
 
-    if (( $(echo "$(python3 --version | cut -d' ' -f2 | cut -d'.' -f1,2) == ${PYTHON_VERSION}" | bc -l) )); then
-        echo "Skipping Python upgrade for ${PYTHON_VERSION}..."
-        # The apt operations above may pull in a system libpython${PYTHON_VERSION},
-        # which then overrides the base image's bundled libpython through the ldconfig
-        # cache. When that happens the interpreter starts resolving "dist-packages"
-        # instead of its own "site-packages" and can no longer import its bundled pip.
-        # Force the base prefix's libdir to take priority so the bundled libpython wins.
-        PYTHON_LIB_PREFIX=$(python3 -c "import sys; print(sys.base_prefix);")
-        echo "${PYTHON_LIB_PREFIX}/lib" > /etc/ld.so.conf.d/000-python3.conf
-        echo "${PYTHON_LIB_PREFIX}/lib64" >> /etc/ld.so.conf.d/000-python3.conf
-        ldconfig
-        exit 0
+    py3_bin="$(command -v python3 || true)"
+    if [[ -z "${py3_bin}" ]]; then
+        echo "[ERROR]: python3 not found on PATH" >&2
+        exit 1
+    fi
+    py3_dir="$(dirname "${py3_bin}")"
+    if [[ ! -e "${py3_dir}/python" && ! -L "${py3_dir}/python" ]]; then
+        ln -s python3 "${py3_dir}/python"
+        hash -r
     fi
 
-    # Add deadsnakes PPA for Python versions
-    for i in 1 2 3; do
-        add-apt-repository -y ppa:deadsnakes/ppa && break || { echo "Attempt $i failed, retrying in 5s..."; sleep 5; }
-    done
-    apt-get update -y
-
-    # Install
-    apt-get install -y --no-install-recommends \
-        python${PYTHON_VERSION} \
-        python${PYTHON_VERSION}-dev \
-        python${PYTHON_VERSION}-venv \
-        python${PYTHON_VERSION}-lib2to3 \
-        python${PYTHON_VERSION}-gdbm \
-        python${PYTHON_VERSION}-tk
-    if (( $(echo "${PYTHON_VERSION} <= 3.11" | bc -l) )); then
-        apt-get install -y --no-install-recommends \
-            python${PYTHON_VERSION}-distutils
+    py_bin="$(command -v python || true)"
+    if [[ -z "${py_bin}" ]]; then
+        echo "[ERROR]: python not found on PATH" >&2
+        exit 1
     fi
-
-    # Update alternatives
-    if [[ -f /etc/alternatives/python3 ]]; then update-alternatives --remove-all python3; fi; update-alternatives --install /usr/bin/python3 python3 /usr/bin/python${PYTHON_VERSION} 1
-    if [[ -f /etc/alternatives/python ]]; then update-alternatives --remove-all python; fi; update-alternatives --install /usr/bin/python python /usr/bin/python${PYTHON_VERSION} 1
-    curl -sS "https://bootstrap.pypa.io/get-pip.py" | python${PYTHON_VERSION}
-    if [[ -f /etc/alternatives/2to3 ]]; then update-alternatives --remove-all 2to3; fi; update-alternatives --install /usr/bin/2to3 2to3 /usr/bin/2to3${PYTHON_VERSION} 1 || true
-    if [[ -f /etc/alternatives/pydoc3 ]]; then update-alternatives --remove-all pydoc3; fi; update-alternatives --install /usr/bin/pydoc3 pydoc3 /usr/bin/pydoc${PYTHON_VERSION} 1 || true
-    if [[ -f /etc/alternatives/idle3 ]]; then update-alternatives --remove-all idle3; fi; update-alternatives --install /usr/bin/idle3 idle3 /usr/bin/idle${PYTHON_VERSION} 1 || true
-    if [[ -f /etc/alternatives/python3-config ]]; then update-alternatives --remove-all python3-config; fi; update-alternatives --install /usr/bin/python3-config python3-config /usr/bin/python${PYTHON_VERSION}-config 1 || true
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/* \
-        && rm -rf /var/cache/apt
+    py_id="$("${py_bin}" -B -c 'import json, sys, sysconfig; print(json.dumps([sys.prefix, sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')"
+    py3_id="$("${py3_bin}" -B -c 'import json, sys, sysconfig; print(json.dumps([sys.prefix, sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')"
+    if [[ "${py_id}" != "${py3_id}" ]]; then
+        echo "[ERROR]: Python interpreter mismatch between ${py_bin} (${py_id}) and ${py3_bin} (${py3_id})" >&2
+        exit 1
+    fi
 EOF
-
-## Install Python buildkit
-
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_ROOT_USER_ACTION=ignore \
-    PIPX_HOME=/root/.local/share/pipx \
-    PIPX_LOCAL_VENVS=/root/.local/share/pipx/venvs \
-    UV_NO_CACHE=1 \
-    UV_HTTP_TIMEOUT=500 \
-    UV_INDEX_STRATEGY="unsafe-best-match"
-
-RUN <<EOF
-    # Buildkit
-
-    mkdir -p /root/.pip && rm -rf /root/.pip/pip.conf
-    cat <<EOT >/root/.pip/pip.conf
-[global]
-index-url = https://mirrors.aliyun.com/pypi/simple/
-
-[install]
-trusted-host = mirrors.aliyun.com
-EOT
-
-    cat <<EOT >/tmp/requirements.txt
-build
-cmake<4
-ninja<1.11
-setuptools>=77.0.3,<80.0.0
-setuptools-scm
-packaging<25
-wheel==0.45.1
-pybind11<3
-Cython
-psutil
-pipx<=1.8.0
-uv<=0.9.11
-EOT
-    # The base image sets PIP_INDEX_URL, which would override pip.conf.
-    env -u PIP_INDEX_URL python3 -m pip install -r /tmp/requirements.txt
-
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/*
-EOF
-
-## Declare Environment
-
-ARG HGGC_VERSION
-ARG HGGC_ARCHS
-
-ENV HGGC_HOME="/usr/local/PPU_SDK" \
-    HGGC_PATH="/usr/local/PPU_SDK" \
-    HGGC_VERSION=${HGGC_VERSION} \
-    HGGC_ARCHS=${HGGC_ARCHS}
-
-# Stage vLLM
-#
-# Example build command:
-#   docker build --progress=plain --platform=linux/amd64 --file=pack/hggc/Dockerfile.vllm --tag=gpustack/runner:hggc${HGGC_VERSION}-vllm${VLLM_VERSION}-linux-amd64 --target=vllm pack/hggc
-#
-
-FROM runtime AS vllm
-SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
-
-ARG TARGETPLATFORM
-ARG TARGETOS
-ARG TARGETARCH
-
-ENV UV_SYSTEM_PYTHON=1 \
-    UV_PRERELEASE=allow \
-    UV_SKIP_WHEEL_FILENAME_CHECK=1
-
-## Install Torch
-
-ARG VLLM_TORCH_VERSION
-
-ENV VLLM_TORCH_VERSION=${VLLM_TORCH_VERSION}
-
-## Nothing to do, as the Torch has installed in global.
-
-## Install vLLM
-
-ARG VLLM_VERSION
-
-ENV VLLM_VERSION=${VLLM_VERSION}
-
-## Nothing to do, as the vLLM has installed in global.
-
-## Install Omni
 
 ARG VLLM_OMNI_VERSION
 ARG VLLM_CACHE_DIT_VERSION
 ARG HGGC_PYPI_INDEX
 
-ENV VLLM_OMNI_VERSION=${VLLM_OMNI_VERSION}
+## Omni
 
 RUN <<EOF
     # Omni
+    python3 -B - <<'PYEOF'
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
-    # Record the base's headless OpenCV before the install may pull the GUI
-    # opencv-python over the same site-packages/cv2/ tree.
-    CV2_HEADLESS_VER="$(pip show opencv-python-headless 2>/dev/null | awk '/^Version:/{print $2}' || true)"
+omni_ver = os.environ["VLLM_OMNI_VERSION"]
+cache_dit_ver = os.environ["VLLM_CACHE_DIT_VERSION"]
+pypi_index = os.environ["HGGC_PYPI_INDEX"]
 
-    # Install the T-Head PPU vLLM Omni and cache-dit from the vendor index.
-    # Their sdists match the prebuilt PPU wheels from the image's own
-    # environment (CUDA_SDK_VER, Python, Ubuntu release). Build without
-    # isolation against the venv's own setuptools/wheel, which the image
-    # already ships. The omni wheel's metadata pins upstream cache-dit==1.5.0,
-    # which the vendor index does not carry - it ships the PPU build of
-    # cache-dit 1.3.0 instead - so install both meta-sdists without
-    # dependencies and resolve the omni closure separately below.
-    pip install --no-deps --no-build-isolation \
-        --index-url "${HGGC_PYPI_INDEX}" \
-        "vllm_omni==${VLLM_OMNI_VERSION}"
-    pip install --no-deps --no-build-isolation \
-        --index-url "${HGGC_PYPI_INDEX}" \
-        "cache-dit==${VLLM_CACHE_DIT_VERSION}"
 
-    # Dependencies: the installed wheel's own metadata closure. cache-dit is
-    # excluded on purpose - it is installed above at the vendor's PPU pin,
-    # which the omni diffusion cache backends import at module level.
-    SITE_PACKAGES="$(pip show vllm_omni | sed -n 's/^Location:[[:space:]]*//p')"
-    awk '/^Requires-Dist:/ { sub(/^Requires-Dist: /, ""); print }' \
-        "${SITE_PACKAGES}"/vllm_omni-*.dist-info/METADATA \
-        | grep -v "extra ==" > /tmp/requirements.txt
-    # Fail loudly if the wheel stops declaring cache-dit: the explicit install
-    # above would then need reviewing instead of silently drifting.
-    grep -q "^cache-dit==" /tmp/requirements.txt
-    grep -v "^cache-dit==" /tmp/requirements.txt > /tmp/omni-requirements.txt
-    cat /tmp/omni-requirements.txt
-    pip install \
-        --index-url "${HGGC_PYPI_INDEX}" \
-        -r /tmp/omni-requirements.txt
+def run_pip(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "pip", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if check and proc.returncode != 0:
+        if proc.stdout:
+            sys.stdout.write(proc.stdout)
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        raise SystemExit(proc.returncode)
+    return proc
 
-    # Deduplicate OpenCV:
-    # vllm_omni's cosmos-guardrail pulls GUI opencv-python (Qt5/libGL.so.1)
-    # into the same site-packages/cv2/ directory owned by vLLM's
-    # opencv-python-headless. Purge GUI OpenCV and restore the base's
-    # headless wheel in this same layer so Qt5 libs never land in the image.
-    if pip show opencv-python >/dev/null 2>&1 || pip show opencv-contrib-python >/dev/null 2>&1; then
-        if [[ -z "${CV2_HEADLESS_VER}" ]]; then
-            echo "[ERROR]: opencv-python-headless not found in base image; refusing to install unpinned opencv-python-headless" >&2
-            exit 1
-        fi
-        CV2_LOCATIONS=()
-        while IFS= read -r cv2_loc; do
-            if [[ -n "${cv2_loc}" ]]; then
-                CV2_LOCATIONS+=("${cv2_loc}")
-            fi
-        done < <(
-            pip show opencv-python opencv-contrib-python opencv-python-headless 2>/dev/null \
-                | sed -n 's/^Location:[[:space:]]*//p' \
-                | sort -u
+
+def pip_show_field(pkg: str, field: str) -> str:
+    proc = run_pip("show", pkg, check=False)
+    if proc.returncode != 0:
+        return ""
+    prefix = f"{field}:"
+    for line in proc.stdout.splitlines():
+        if line.startswith(prefix):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def pip_show_locations(*pkgs: str) -> list[Path]:
+    proc = run_pip("show", *pkgs, check=False)
+    if proc.returncode != 0:
+        return []
+    seen: list[Path] = []
+    for line in proc.stdout.splitlines():
+        if line.startswith("Location:"):
+            loc = Path(line.split(":", 1)[1].strip())
+            if loc not in seen:
+                seen.append(loc)
+    return seen
+
+
+# Record the base image's headless OpenCV version before installing vllm_omni.
+cv2_headless_ver = pip_show_field("opencv-python-headless", "Version")
+
+# Install vendor meta-sdists without dependencies, then resolve vllm_omni's
+# declared closure while excluding its upstream cache-dit pin.
+run_pip(
+    "install",
+    "--no-cache-dir",
+    "--no-deps",
+    "--no-build-isolation",
+    "--index-url",
+    pypi_index,
+    f"vllm_omni=={omni_ver}",
+)
+run_pip(
+    "install",
+    "--no-cache-dir",
+    "--no-deps",
+    "--no-build-isolation",
+    "--index-url",
+    pypi_index,
+    f"cache-dit=={cache_dit_ver}",
+)
+
+site_packages = pip_show_field("vllm_omni", "Location")
+if not site_packages:
+    raise SystemExit("[ERROR]: Failed to resolve vllm_omni install location")
+metadata_files = sorted(Path(site_packages).glob("vllm_omni-*.dist-info/METADATA"))
+if not metadata_files:
+    raise SystemExit(f"[ERROR]: vllm_omni METADATA not found under {site_packages}")
+
+requires: list[str] = []
+for line in metadata_files[0].read_text(encoding="utf-8").splitlines():
+    if not line.startswith("Requires-Dist: "):
+        continue
+    req = line.removeprefix("Requires-Dist: ").strip()
+    if "extra ==" in req:
+        continue
+    requires.append(req)
+
+if not any(req.startswith("cache-dit==") for req in requires):
+    raise SystemExit(
+        "[ERROR]: vllm_omni METADATA no longer declares cache-dit==; "
+        "review explicit PPU cache-dit override"
+    )
+
+filtered_reqs = [req for req in requires if not req.startswith("cache-dit==")]
+with tempfile.TemporaryDirectory() as tmp_dir:
+    req_file = Path(tmp_dir) / "omni-requirements.txt"
+    req_file.write_text("\n".join(filtered_reqs) + "\n", encoding="utf-8")
+    if filtered_reqs:
+        run_pip(
+            "install",
+            "--no-cache-dir",
+            "--index-url",
+            pypi_index,
+            "-r",
+            str(req_file),
         )
-        if [[ "${#CV2_LOCATIONS[@]}" -eq 0 ]]; then
-            echo "[ERROR]: Failed to resolve OpenCV install location for deduplication" >&2
-            exit 1
-        fi
-        pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless || true
-        for cv2_loc in "${CV2_LOCATIONS[@]}"; do
-            rm -rf "${cv2_loc}"/cv2 "${cv2_loc}"/opencv_python*.libs "${cv2_loc}"/opencv_contrib_python*.libs
-        done
-        pip install --no-deps \
-            --index-url "${HGGC_PYPI_INDEX}" \
-            "opencv-python-headless==${CV2_HEADLESS_VER}"
-    fi
 
-    # Review
-    pip show vllm_omni
-    pip show cache-dit
-    # Fail the build if the GUI OpenCV variant still shadows the headless one.
-    if pip show opencv-python >/dev/null 2>&1 || pip show opencv-contrib-python >/dev/null 2>&1; then
-        echo "[ERROR]: GUI OpenCV distribution detected; expected opencv-python-headless only" >&2
-        exit 1
-    fi
+# Deduplicate OpenCV: cosmos-guardrail pulls GUI opencv-python over cv2/.
+if pip_show_field("opencv-python", "Version") or pip_show_field(
+    "opencv-contrib-python", "Version"
+):
+    if not cv2_headless_ver:
+        raise SystemExit(
+            "[ERROR]: opencv-python-headless not found in base image; "
+            "refusing to install unpinned opencv-python-headless"
+        )
+    cv2_locations = pip_show_locations(
+        "opencv-python", "opencv-contrib-python", "opencv-python-headless"
+    )
+    if not cv2_locations:
+        raise SystemExit(
+            "[ERROR]: Failed to resolve OpenCV install location for deduplication"
+        )
+    run_pip(
+        "uninstall",
+        "-y",
+        "opencv-python",
+        "opencv-contrib-python",
+        "opencv-python-headless",
+        check=False,
+    )
+    for loc in cv2_locations:
+        for target in (
+            loc / "cv2",
+            *loc.glob("opencv_python*.libs"),
+            *loc.glob("opencv_contrib_python*.libs"),
+        ):
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            elif target.exists() or target.is_symlink():
+                target.unlink()
+    run_pip(
+        "install",
+        "--no-cache-dir",
+        "--no-deps",
+        "--index-url",
+        pypi_index,
+        f"opencv-python-headless=={cv2_headless_ver}",
+    )
 
-    # Cleanup
-    rm -rf /var/tmp/* \
-        && rm -rf /tmp/*
+for pkg in ("vllm_omni", "cache-dit"):
+    if not pip_show_field(pkg, "Version"):
+        raise SystemExit(f"[ERROR]: Expected package {pkg} missing after install")
+if pip_show_field("opencv-python", "Version") or pip_show_field(
+    "opencv-contrib-python", "Version"
+):
+    raise SystemExit(
+        "[ERROR]: GUI OpenCV distribution detected; expected opencv-python-headless only"
+    )
+PYEOF
 EOF
 
 ## Patch
 
 RUN --mount=type=bind,target=/workspace,rw <<EOF
     # Patch
+    python3 -B - <<'PYEOF'
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
 
-    tree -hs /workspace/patches
-    # The omni guard patch keeps one image serving both plain vllm and omni
-    # mode: upstream vllm_omni monkey-patches every loaded vllm module at
-    # import time through its vllm.general_plugins entry point, which breaks
-    # non-omni serving unless the patch gates it on --omni in argv.
-    SITE_PACKAGES="$(pip show vllm_omni | sed -n 's/^Location:[[:space:]]*//p')"
-    (cd "${SITE_PACKAGES}" \
-        && for f in /workspace/patches/vllm_omni/*.patch; do patch -p1 < "$f" || exit 1; done)
-    # Fail the build rather than ship an image whose ray still refuses
-    # split-container drivers: patch exit status plus the marker grep cover
-    # application and the restored fallback in one step.
-    SITE_PACKAGES="$(pip show ray | sed -n 's/^Location:[[:space:]]*//p')"
-    (cd "${SITE_PACKAGES}" \
-        && for f in /workspace/patches/ray/*.patch; do patch -p1 < "$f" || exit 1; done \
-        && grep -q "ray-project/ray#61029" ray/_private/services.py)
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+patches_root = Path(os.environ.get("PATCHES_ROOT", "/workspace/patches"))
+
+
+def package_location(pkg: str) -> Path:
+    proc = subprocess.run(
+        [sys.executable, "-m", "pip", "show", pkg],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"[ERROR]: Package '{pkg}' not found for patching")
+    for line in proc.stdout.splitlines():
+        if line.startswith("Location:"):
+            return Path(line.split(":", 1)[1].strip())
+    raise SystemExit(f"[ERROR]: Missing Location field in pip show '{pkg}'")
+
+
+def parse_unified_diff(patch_path: Path) -> list[tuple[str, list[tuple[int, list[str], list[str]]]]]:
+    lines = patch_path.read_text(encoding="utf-8").splitlines()
+    file_patches: list[tuple[str, list[tuple[int, list[str], list[str]]]]] = []
+    rel_path: str | None = None
+    hunks: list[tuple[int, list[str], list[str]]] = []
+    idx = 0
+
+    while idx < len(lines):
+        line = lines[idx]
+        if line.startswith("+++ "):
+            if rel_path is not None and hunks:
+                file_patches.append((rel_path, hunks))
+                hunks = []
+            raw = line[4:].split("\t", 1)[0].strip()
+            rel_path = raw[2:] if raw.startswith("b/") else raw
+            idx += 1
+            continue
+        match = HUNK_RE.match(line)
+        if match:
+            if rel_path is None:
+                raise SystemExit(f"[ERROR]: Hunk before file header in {patch_path}")
+            old_start = int(match.group(1))
+            old_rem = int(match.group(2)) if match.group(2) is not None else 1
+            new_rem = int(match.group(4)) if match.group(4) is not None else 1
+            pre: list[str] = []
+            post: list[str] = []
+            idx += 1
+            while old_rem > 0 or new_rem > 0:
+                if idx >= len(lines):
+                    raise SystemExit(
+                        f"[ERROR]: Truncated hunk in {patch_path} "
+                        f"(remaining old={old_rem}, new={new_rem})"
+                    )
+                hline = lines[idx]
+                if hline.startswith("\\ No newline"):
+                    idx += 1
+                    continue
+                if hline.startswith(" "):
+                    if old_rem == 0 or new_rem == 0:
+                        raise SystemExit(
+                            f"[ERROR]: Hunk line count overflow in {patch_path}: {hline!r}"
+                        )
+                    pre.append(hline[1:])
+                    post.append(hline[1:])
+                    old_rem -= 1
+                    new_rem -= 1
+                elif hline.startswith("-"):
+                    if old_rem == 0:
+                        raise SystemExit(
+                            f"[ERROR]: Hunk old-line count overflow in {patch_path}: {hline!r}"
+                        )
+                    pre.append(hline[1:])
+                    old_rem -= 1
+                elif hline.startswith("+"):
+                    if new_rem == 0:
+                        raise SystemExit(
+                            f"[ERROR]: Hunk new-line count overflow in {patch_path}: {hline!r}"
+                        )
+                    post.append(hline[1:])
+                    new_rem -= 1
+                elif hline == "":
+                    if old_rem == 0 or new_rem == 0:
+                        raise SystemExit(
+                            f"[ERROR]: Hunk line count overflow in {patch_path}: {hline!r}"
+                        )
+                    pre.append("")
+                    post.append("")
+                    old_rem -= 1
+                    new_rem -= 1
+                else:
+                    raise SystemExit(
+                        f"[ERROR]: Unexpected hunk line in {patch_path}: {hline!r}"
+                    )
+                idx += 1
+            if idx < len(lines) and lines[idx].startswith("\\ No newline"):
+                idx += 1
+            hunks.append((old_start, pre, post))
+            continue
+        idx += 1
+
+    if rel_path is not None and hunks:
+        file_patches.append((rel_path, hunks))
+    if not file_patches:
+        raise SystemExit(f"[ERROR]: Patch carries no hunks: {patch_path}")
+    return file_patches
+
+
+def apply_patch(site_dir: Path, patch_path: Path) -> None:
+    resolved_site = site_dir.resolve()
+    for rel_path, hunks in parse_unified_diff(patch_path):
+        rel = Path(rel_path)
+        if not rel_path or rel_path.startswith("/") or rel.is_absolute() or ".." in rel.parts:
+            raise SystemExit(
+                f"[ERROR]: Unsafe patch target path ({patch_path.name}): {rel_path!r}"
+            )
+        target = (site_dir / rel).resolve()
+        if not target.is_relative_to(resolved_site):
+            raise SystemExit(
+                f"[ERROR]: Patch target escapes site-packages ({patch_path.name}): {rel_path!r}"
+            )
+        if not target.is_file():
+            raise SystemExit(
+                f"[ERROR]: Patch target missing ({patch_path.name}): {target}"
+            )
+        original_text = target.read_text(encoding="utf-8")
+        trailing_newline = original_text.endswith("\n")
+        content = original_text.splitlines()
+        delta = 0
+        for old_start, pre, post in hunks:
+            expected_idx = max(0, old_start - 1 + delta)
+            if content[expected_idx : expected_idx + len(pre)] == pre:
+                match_idx = expected_idx
+            else:
+                matches = [
+                    pos
+                    for pos in range(len(content) - len(pre) + 1)
+                    if content[pos : pos + len(pre)] == pre
+                ]
+                if len(matches) != 1:
+                    raise SystemExit(
+                        f"[ERROR]: Hunk in {patch_path.name} failed exact match in {target} "
+                        f"(candidates={len(matches)})"
+                    )
+                match_idx = matches[0]
+            content[match_idx : match_idx + len(pre)] = post
+            delta += len(post) - len(pre)
+        updated = "\n".join(content) + ("\n" if trailing_newline else "")
+        target.write_text(updated, encoding="utf-8")
+
+
+for subdir, pkg, verify_rel, verify_marker in (
+    ("vllm_omni", "vllm_omni", "vllm_omni/patch.py", 'if "--omni" not in sys.argv:'),
+    ("ray", "ray", "ray/_private/services.py", "ray-project/ray#61029"),
+):
+    patch_files = sorted((patches_root / subdir).glob("*.patch"))
+    if not patch_files:
+        raise SystemExit(f"[ERROR]: No patches found under {patches_root / subdir}")
+    site_dir = package_location(pkg)
+    for pf in patch_files:
+        print(f"[INFO]: Applying {pf.relative_to(patches_root)} to {site_dir}")
+        apply_patch(site_dir, pf)
+    verified = (site_dir / verify_rel).read_text(encoding="utf-8")
+    if verify_marker not in verified:
+        raise SystemExit(
+            f"[ERROR]: Expected marker {verify_marker!r} missing in {site_dir / verify_rel}"
+        )
+PYEOF
 EOF
 
-## Postprocess
+ARG HGGC_VERSION
+ARG VLLM_VERSION
+ARG VLLM_OMNI_VERSION
 
-RUN <<EOF
-    # Postprocess
-
-    # Review
-    # vLLM may live in a virtual environment ahead of the system Python on PATH.
-    uv pip tree \
-        --python "$(command -v python3)" \
-        --package vllm \
-        --package vllm-omni \
-        --package ray \
-        --package flash-attn \
-        --package torch
-EOF
-
-## Entrypoint
-
-ENV RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1
+ENV HGGC_HOME="/usr/local/PPU_SDK" \
+    HGGC_PATH="/usr/local/PPU_SDK" \
+    HGGC_VERSION=${HGGC_VERSION} \
+    VLLM_VERSION=${VLLM_VERSION} \
+    VLLM_OMNI_VERSION=${VLLM_OMNI_VERSION} \
+    RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1
 
 WORKDIR /
 ENTRYPOINT [ "tini", "--" ]
