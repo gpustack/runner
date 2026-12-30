@@ -92,7 +92,7 @@ Rows with the same identity and platform set must be unique.
 | cann | 9.2 | sglang | 950 | 1.0.1 | - | linux/amd64, linux/arm64 | published |
 | hggc | 13.0 | vllm | - | 0.33.0 | - | linux/amd64 | published |
 | hggc | 13.0 | sglang | - | 0.5.23 | - | linux/amd64 | published |
-| hggc | 13.0 | sglang | - | 1.0.0 | - | linux/amd64 | prepared |
+| hggc | 13.0 | sglang | - | 1.0.0 | - | linux/amd64 | published |
 | musa | 5.2 | vllm | - | 0.28.0 | - | linux/amd64 | published |
 | musa | 4.3 | sglang | - | 0.5.16 | - | linux/amd64 | prepared |
 <!-- runner-support-records:end -->
