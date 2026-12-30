@@ -2,12 +2,10 @@
 
 # Thin vendor runner for Hygon DTK vLLM.
 # Adds SHA-256-verified static tini, Python interpreter alignment, pip.conf cleanup,
-# guarded DTK LMCache installation, NumPy 1.x ABI pin, and CUDA-only NIXL EP cleanup.
+# NumPy 1.x ABI pin, and CUDA-only NIXL EP cleanup.
 
 ARG DTK_VERSION=26.04
 ARG VLLM_VERSION=0.18.1
-ARG VLLM_LMCACHE_VERSION=0.5.0
-ARG DTK_PYPI_INDEX=""
 ARG VLLM_BASE_IMAGE=harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS tini-fetch
@@ -84,9 +82,6 @@ RUN <<EOF
     fi
 EOF
 
-ARG VLLM_LMCACHE_VERSION
-ARG DTK_PYPI_INDEX
-
 ## Overlay
 
 RUN <<EOF
@@ -96,7 +91,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 
 def run_cmd(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -116,32 +110,6 @@ for rel in ("root/.pip/pip.conf", "etc/pip.conf"):
     conf = root_prefix / rel
     if conf.exists() or conf.is_symlink():
         conf.unlink()
-
-# Install the DTK-adapted prebuilt LMCache wheel only when both index and version are set.
-dtk_pypi_index = os.environ.get("DTK_PYPI_INDEX", "").strip()
-lmcache_version = os.environ.get("VLLM_LMCACHE_VERSION", "").strip()
-if dtk_pypi_index and lmcache_version:
-    parsed = urlparse(dtk_pypi_index)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise SystemExit(
-            f"[ERROR]: DTK_PYPI_INDEX must be a valid https:// URL: {dtk_pypi_index!r}"
-        )
-    run_cmd(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--no-cache-dir",
-            "--index-url",
-            dtk_pypi_index,
-            "--extra-index-url",
-            "https://pypi.org/simple/",
-            f"lmcache=={lmcache_version}",
-        ],
-    )
-else:
-    print("[INFO]: Skipping LMCache install because DTK_PYPI_INDEX or VLLM_LMCACHE_VERSION is empty")
 
 # Restore NumPy 1.x ABI compatibility for the prebuilt DTK Torch build.
 run_cmd(
@@ -196,12 +164,10 @@ EOF
 
 ARG DTK_VERSION
 ARG VLLM_VERSION
-ARG VLLM_LMCACHE_VERSION
 
 ENV DTK_HOME="/opt/dtk" \
     DTK_VERSION=${DTK_VERSION} \
     VLLM_VERSION=${VLLM_VERSION} \
-    VLLM_LMCACHE_VERSION=${VLLM_LMCACHE_VERSION} \
     RAY_EXPERIMENTAL_NOSET_ROCR_VISIBLE_DEVICES=1 \
     RAY_EXPERIMENTAL_NOSET_HIP_VISIBLE_DEVICES=1 \
     TOKENIZERS_PARALLELISM=false \

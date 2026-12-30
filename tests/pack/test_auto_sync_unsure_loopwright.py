@@ -333,16 +333,6 @@ def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
                 },
             },
         },
-        # Negative: unconfigured DTK PyPI index blocks cleanly without receipt.
-        {
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "tools/call",
-            "params": {
-                "name": "verify_dtk_lmcache",
-                "arguments": {"python_version": "3.12"},
-            },
-        },
         {"jsonrpc": "2.0", "id": 7, "method": "unknown/method"},
     ]
     stdin_payload = "\n".join(json.dumps(r) for r in requests) + "\n"
@@ -374,7 +364,6 @@ def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
         "probe_vendor_sources",
         "inspect_oci_image",
         "verify_flytiger_overlay",
-        "verify_dtk_lmcache",
     ]
 
     ok_payload = json.loads(by_id[4]["result"]["content"][0]["text"])
@@ -386,10 +375,6 @@ def test_unsure_mcp_stdio_protocol_and_host_receipts(tmp_path: Path) -> None:
     vanilla_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
     assert vanilla_payload["status"] == "blocked"
     assert vanilla_payload["reason_code"] == "vanilla_tag_forbidden"
-
-    dtk_payload = json.loads(by_id[6]["result"]["content"][0]["text"])
-    assert dtk_payload["status"] == "blocked"
-    assert dtk_payload["reason_code"] == "unconfigured_dtk_pypi_index"
 
     assert by_id[7]["error"]["code"] == -32601
 

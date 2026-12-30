@@ -379,8 +379,8 @@ def test_vendor_recipes_declare_buildkit_syntax_and_base_image_from(
     defaults = _pre_from_args(dockerfile)
     assert defaults.get(base_arg), f"{dockerfile} missing pre-FROM {base_arg}"
     if (backend, service) == ("dtk", "vllm"):
-        assert "DTK_PYPI_INDEX" in defaults
-        assert defaults["DTK_PYPI_INDEX"] == ""
+        assert "DTK_PYPI_INDEX" not in defaults
+        assert "VLLM_LMCACHE_VERSION" not in defaults
 
 
 # ---------------------------------------------------------------------------
@@ -1091,15 +1091,13 @@ def test_hggc_vllm_patch_step_rejects_traversal_and_truncated_hunks(
 
 
 # ---------------------------------------------------------------------------
-# 5. dtk/vllm thin overlay (pip.conf cleanup, guarded lmcache, numpy, nixl)
+# 5. dtk/vllm thin overlay (pip.conf cleanup, numpy 1.x pin, nixl cleanup)
 # ---------------------------------------------------------------------------
 
 
 def _run_dtk_overlay(
     tmp_path: Path,
     *,
-    dtk_pypi_index: str,
-    lmcache_version: str = "0.5.0",
     keep_nixl_on_uninstall: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path, dict, list[list[str]]]:
     script = extract_run_heredoc(_recipe_path("dtk", "vllm"), "## Overlay")
@@ -1174,8 +1172,6 @@ def _run_dtk_overlay(
             "FAKE_PIP_STATE": str(state_file),
             "FAKE_PIP_LOG": str(log_file),
             "PIP_CONF_ROOT": str(pip_conf_root),
-            "DTK_PYPI_INDEX": dtk_pypi_index,
-            "VLLM_LMCACHE_VERSION": lmcache_version,
         },
         capture_output=True,
         text=True,
@@ -1188,71 +1184,23 @@ def _run_dtk_overlay(
     return result, pip_conf_root, final_state, pip_log
 
 
-def test_dtk_vllm_overlay_skips_lmcache_when_index_empty(tmp_path: Path) -> None:
-    result, pip_conf_root, state, pip_log = _run_dtk_overlay(
-        tmp_path,
-        dtk_pypi_index="",
-        lmcache_version="0.5.0",
-    )
+def test_dtk_vllm_overlay_cleans_pip_conf_pins_numpy_and_removes_nixl(
+    tmp_path: Path,
+) -> None:
+    result, pip_conf_root, state, pip_log = _run_dtk_overlay(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FORBIDDEN_TOOL:" not in result.stderr
     assert not (pip_conf_root / "root/.pip/pip.conf").exists()
     assert not (pip_conf_root / "etc/pip.conf").exists()
     assert "lmcache" not in state["packages"]
-    assert not any(any(arg.startswith("lmcache==") for arg in call) for call in pip_log)
+    assert not any(any(arg.startswith("lmcache") for arg in call) for call in pip_log)
     assert state["packages"]["numpy"]["version"] == "1.26.4"
     assert not any(k.startswith("nixl") for k in state["packages"])
 
 
-def test_dtk_vllm_overlay_installs_lmcache_when_index_set(tmp_path: Path) -> None:
-    index_url = "https://pypi.dtk.example:8443/simple/"
-    result, pip_conf_root, state, pip_log = _run_dtk_overlay(
-        tmp_path,
-        dtk_pypi_index=index_url,
-        lmcache_version="0.5.0",
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "FORBIDDEN_TOOL:" not in result.stderr
-    assert not (pip_conf_root / "root/.pip/pip.conf").exists()
-    assert not (pip_conf_root / "etc/pip.conf").exists()
-    assert state["packages"]["lmcache"]["version"] == "0.5.0"
-    assert any(
-        "--index-url" in call
-        and index_url in call
-        and "--trusted-host" not in call
-        and "lmcache==0.5.0" in call
-        for call in pip_log
-    )
-    assert all("--trusted-host" not in call for call in pip_log)
-    assert state["packages"]["numpy"]["version"] == "1.26.4"
-    assert not any(k.startswith("nixl") for k in state["packages"])
-
-
-@pytest.mark.parametrize(
-    "dtk_pypi_index,keep_nixl",
-    [
-        ("http://pypi.dtk.example/simple/", False),
-        ("not-a-valid-url", False),
-        ("", True),
-    ],
-)
-def test_dtk_vllm_overlay_fails_closed_on_invalid_index_or_remaining_nixl(
-    tmp_path: Path,
-    dtk_pypi_index: str,
-    keep_nixl: bool,
-) -> None:
-    result, _, state, pip_log = _run_dtk_overlay(
-        tmp_path,
-        dtk_pypi_index=dtk_pypi_index,
-        keep_nixl_on_uninstall=keep_nixl,
-    )
+def test_dtk_vllm_overlay_fails_closed_on_remaining_nixl(tmp_path: Path) -> None:
+    result, _, _, _ = _run_dtk_overlay(tmp_path, keep_nixl_on_uninstall=True)
     assert result.returncode != 0
-    if dtk_pypi_index:
-        assert "[ERROR]" in result.stderr
-        assert "lmcache" not in state["packages"]
-        assert not any(
-            any(arg.startswith("lmcache==") for arg in call) for call in pip_log
-        )
 
 
 # ---------------------------------------------------------------------------

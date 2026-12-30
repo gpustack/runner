@@ -43,7 +43,7 @@ For external vendor builds (`hggc`, `dtk`, `musa`), classify the failure before 
 
 **Settle immediately as `blocked` (make no edits):**
 - External registry or auth failures from `pack/vendor_image.py`: `category: "auth_denied"` (exit `3`) or `category: "upstream_unavailable"` (exit `4`), HTTP `401`/`403`/`404`, missing/withdrawn upstream tags, or cross-ocean registry outages.
-- Unverified or private vendor PyPI dependencies (missing or incompatible `vllm-omni`/`cache-dit` wheels on `pkg.flytiger-eco.com`, or unset/private `DTK_PYPI_INDEX` for `dtk/vllm` `lmcache`).
+- Unverified or private vendor PyPI dependencies (missing or incompatible `vllm-omni`/`cache-dit` wheels on `pkg.flytiger-eco.com`).
 - Foreign-layer/non-distributable manifest rejections (`foreign_layer_violation`, exit `6`) requiring upstream image or protected tooling fixes.
 - Defects requiring edits to protected paths (`pack/vendor_image.py`, `pack/expand_matrix.sh`, `.github/**`, `pack/corex/**`, `pack/maca/**`, `gpustack_runner/**`).
 

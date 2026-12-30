@@ -805,8 +805,6 @@ def test_normalize_dtk_version_rejects_invalid(bad: str) -> None:
 def _rewrite_sources_to_server(
     tmp_path: Path,
     base_url: str,
-    *,
-    dtk_pypi_url: str | None = None,
 ) -> Path:
     raw = yaml.safe_load(SOURCES_YAML_PATH.read_text(encoding="utf-8"))
     for src in raw["sources"]:
@@ -822,10 +820,6 @@ def _rewrite_sources_to_server(
             ov["generic_base_url"] = f"{base_url}/artifactory/pypi_generic/"
         elif src["id"] == "dtk_hygon_cookbook":
             src["urls"] = [f"{base_url}/hygon/docker_images.md"]
-            if dtk_pypi_url is not None:
-                src["service_policies"]["vllm"]["overlay_verifier"][
-                    "pypi_index_url"
-                ] = dtk_pypi_url
         elif src["id"] == "musa_vllm_github":
             src["urls"] = [f"{base_url}/github/musa-vllm/releases"]
         elif src["id"] == "musa_sglang_docs":
@@ -1129,8 +1123,8 @@ def test_end_to_end_discovery_and_mutation_with_real_validators(
     }
     assert outcomes[("hggc", "sglang")]["status"] == "proposed"
     assert outcomes[("hggc", "sglang")]["crane"]["foreign_layer_count"] == 1
-    assert outcomes[("dtk", "vllm")]["status"] == "blocked"
-    assert outcomes[("dtk", "vllm")]["reason_code"] == "unconfigured_dtk_pypi_index"
+    assert outcomes[("dtk", "vllm")]["status"] == "proposed"
+    assert outcomes[("dtk", "vllm")]["extra_build_args"] == {}
     assert outcomes[("dtk", "sglang")]["status"] == "proposed"
     assert outcomes[("dtk", "sglang")]["original_backend_version"] == "26.04.1"
     assert outcomes[("dtk", "sglang")]["runtime"] == "26.04"
@@ -1237,7 +1231,11 @@ def test_matrix_splicer_handles_legacy_combined_rule_split(tmp_path: Path) -> No
     )
     (repo / "pack" / "matrix.yaml").write_text(legacy_matrix, encoding="utf-8")
 
-    crane_mock = _FakeCraneConfig(_happy_crane_images())
+    # Omit dtk/vllm from fake crane so only dtk/sglang advances and vllm stays preserved.
+    crane_images = {
+        k: v for k, v in _happy_crane_images().items() if "/base/vllm:" not in k
+    }
+    crane_mock = _FakeCraneConfig(crane_images)
     crane_bin = crane_mock.write_executable(tmp_path)
     with _RouterServer(_build_happy_routes()) as srv:
         sources_path = _rewrite_sources_to_server(tmp_path, srv.base_url)
@@ -1931,18 +1929,6 @@ def test_adapters_overlays_and_mutation_edge_cases(tmp_path: Path) -> None:
     mod = _load_sync_module()
     cfg = mod.load_sources_config(SOURCES_YAML_PATH)
     fetcher = mod.HttpFetcher(url_policy=mod.UrlPolicy(allow_loopback_http=True))
-    assert (
-        mod.DtkLmcacheGate(cfg.defaults, fetcher)
-        .verify(
-            policy={"pypi_index_url": None, "block_when_unconfigured": False},
-        )
-        .status
-        == "ok"
-    )
-    with pytest.raises(mod.SyncUnsureError, match="requires defaults and fetcher"):
-        mod.DtkLmcacheGate().verify(
-            policy={"pypi_index_url": "https://pypi.example.com/simple/"},
-        )
 
     # FlyTiger verifier missing PPU SDK + 404 generic index + metadata Name mismatch.
     res_no_sdk = mod.FlytigerPypiVerifier(cfg.defaults, fetcher).verify(
@@ -2848,142 +2834,6 @@ def test_f6_malicious_zip_sdist_rejected_as_blocked(
     assert (
         outcomes[("hggc", "vllm")]["reason_code"]
         == "flytiger_archive_verification_failed"
-    )
-
-
-def test_f7_dtk_lmcache_gate_https_loopback_positive_and_negative(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    mod = _load_sync_module()
-    vc = _load_validate_candidate()
-    ssl_ctx = _make_loopback_tls_server(tmp_path, monkeypatch)
-
-    # 1. Positive: configured HTTPS loopback pypi_index_url verifies lmcache & emits matrix args.
-    repo = _setup_repo_copy(tmp_path)
-    lmcache_whl = _make_wheel_bytes(
-        dist_name="lmcache",
-        version="0.5.0+dtk2610",
-        requires_python=">=3.10",
-    )
-    whl_path = "/packages/lmcache-0.5.0+dtk2610-cp312-cp312-linux_x86_64.whl"
-    pypi_routes = {
-        "/simple/lmcache/": (
-            200,
-            {"Content-Type": "text/html"},
-            (
-                "<html><body>"
-                f'<a href="{whl_path}#sha256={_sha256_hex(lmcache_whl)}" data-requires-python=">=3.10">'
-                "lmcache-0.5.0+dtk2610-cp312-cp312-linux_x86_64.whl</a>"
-                "</body></html>"
-            ).encode(),
-        ),
-        whl_path: (200, {"Content-Type": "application/octet-stream"}, lmcache_whl),
-    }
-    crane_bin = _FakeCraneConfig(_happy_crane_images()).write_executable(tmp_path)
-    with _RouterServer(pypi_routes, ssl_context=ssl_ctx) as pypi_srv:
-        dtk_pypi_url = f"{pypi_srv.base_url}/simple/"
-        with _RouterServer(_build_happy_routes()) as doc_srv:
-            sources_path = _rewrite_sources_to_server(
-                tmp_path,
-                doc_srv.base_url,
-                dtk_pypi_url=dtk_pypi_url,
-            )
-            exit_code, report, _ = mod.run_sync(
-                sources_path=sources_path,
-                repo_root=repo,
-                backend="dtk",
-                dry_run=False,
-                crane_bin=str(crane_bin),
-                url_policy=mod.UrlPolicy(allow_loopback_http=True),
-            )
-    assert exit_code == 0
-    outcomes = {(item["backend"], item["service"]): item for item in report["items"]}
-    assert outcomes[("dtk", "vllm")]["status"] == "proposed"
-    assert outcomes[("dtk", "vllm")]["extra_build_args"] == {
-        "DTK_PYPI_INDEX": dtk_pypi_url,
-        "VLLM_LMCACHE_VERSION": "0.5.0+dtk2610",
-    }
-    matrix_text = (repo / "pack" / "matrix.yaml").read_text(encoding="utf-8")
-    assert f"DTK_PYPI_INDEX={dtk_pypi_url}" in matrix_text
-    assert "VLLM_LMCACHE_VERSION=0.5.0+dtk2610" in matrix_text
-    vc._validate_matrix(repo)  # noqa: SLF001
-
-    # 2. Negative: absent lmcache blocks cleanly.
-    repo_absent = _setup_repo_copy(tmp_path / "absent")
-    with (
-        _RouterServer({}, ssl_context=ssl_ctx) as pypi_absent,
-        _RouterServer(_build_happy_routes()) as doc_srv,
-    ):
-        sources_absent = _rewrite_sources_to_server(
-            tmp_path / "absent",
-            doc_srv.base_url,
-            dtk_pypi_url=f"{pypi_absent.base_url}/simple/",
-        )
-        exit_abs, report_abs, _ = mod.run_sync(
-            sources_path=sources_absent,
-            repo_root=repo_absent,
-            backend="dtk",
-            dry_run=True,
-            crane_bin=str(crane_bin),
-            url_policy=mod.UrlPolicy(allow_loopback_http=True),
-        )
-    assert exit_abs == 0
-    outcomes_abs = {
-        (item["backend"], item["service"]): item for item in report_abs["items"]
-    }
-    assert outcomes_abs[("dtk", "vllm")]["status"] == "blocked"
-    assert outcomes_abs[("dtk", "sglang")]["status"] == "proposed"
-
-    # 3. Negative: Python-incompatible lmcache blocks cleanly.
-    repo_py = _setup_repo_copy(tmp_path / "pyinc")
-    incompat_whl = _make_wheel_bytes(
-        dist_name="lmcache",
-        version="0.6.0",
-        requires_python=">=3.13",
-    )
-    incompat_path = "/packages/lmcache-0.6.0-cp312-cp312-linux_x86_64.whl"
-    with (
-        _RouterServer(
-            {
-                "/simple/lmcache/": (
-                    200,
-                    {"Content-Type": "text/html"},
-                    (
-                        f'<a href="{incompat_path}#sha256={_sha256_hex(incompat_whl)}">'
-                        "lmcache-0.6.0-cp312-cp312-linux_x86_64.whl</a>"
-                    ).encode(),
-                ),
-                incompat_path: (
-                    200,
-                    {"Content-Type": "application/octet-stream"},
-                    incompat_whl,
-                ),
-            },
-            ssl_context=ssl_ctx,
-        ) as pypi_py,
-        _RouterServer(_build_happy_routes()) as doc_srv,
-    ):
-        sources_py = _rewrite_sources_to_server(
-            tmp_path / "pyinc",
-            doc_srv.base_url,
-            dtk_pypi_url=f"{pypi_py.base_url}/simple/",
-        )
-        exit_py, report_py, _ = mod.run_sync(
-            sources_path=sources_py,
-            repo_root=repo_py,
-            backend="dtk",
-            dry_run=True,
-            crane_bin=str(crane_bin),
-            url_policy=mod.UrlPolicy(allow_loopback_http=True),
-        )
-    assert exit_py == 0
-    outcomes_py = {
-        (item["backend"], item["service"]): item for item in report_py["items"]
-    }
-    assert outcomes_py[("dtk", "vllm")]["status"] == "blocked"
-    assert (
-        outcomes_py[("dtk", "vllm")]["reason_code"] == "incompatible_python_requirement"
     )
 
 

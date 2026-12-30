@@ -141,13 +141,11 @@ Sunday at 13:37 UTC (staggered 30 minutes after `Auto Sync`), by manual
   - `spec.mcp.servers[]` connects `github` (`github-mcp-server --read-only`) and
     `vendor_verify` (`gpustack-unsure-mcp`, installed outside the checkout from
     `pack/unsure_mcp.py` + `pack/sync_unsure.py` + `pack/unsure_sources.yaml`).
-    `vendor_verify` exposes four read-only, allowlist-guarded tools:
+    `vendor_verify` exposes three read-only, allowlist-guarded tools:
     `probe_vendor_sources`, `inspect_oci_image` (anonymous `crane` with empty
-    `DOCKER_CONFIG` and anchored `allowed_image_regexes`, banning `-vanilla`),
+    `DOCKER_CONFIG` and anchored `allowed_image_regexes`, banning `-vanilla`), and
     `verify_flytiger_overlay` (two-tier read-only PEP 503 + wheel/sdist METADATA check
-    for `hggc/vllm` `vllm-omni` and `cache-dit`), and `verify_dtk_lmcache` (read-only
-    `DTK_PYPI_INDEX` gate, settling `dtk/vllm` as `blocked` when unconfigured while
-    letting `dtk/sglang` proceed independently). Each passing call appends a host-owned
+    for `hggc/vllm` `vllm-omni` and `cache-dit`). Each passing call appends a host-owned
     JSONL receipt to `UNSURE_MCP_EVIDENCE_DIR/verified.jsonl`.
 - **Deterministic `command.v1` verification gate and PR publication**:
   Before Loopwright opens or updates an `auto-sync-unsure/*` PR (with `baselineAlignment: extract-context`),
@@ -202,7 +200,7 @@ When an `auto-sync/*`, `auto-sync-unsure/*`, or `loopwright/repair/*` pull reque
 - **Handled:**
   - Same-repo `auto-sync/*`, `auto-sync-unsure/*`, and `loopwright/repair/*` pull requests merged into `main` touching `pack/matrix.yaml` or `pack/{cuda,rocm,cann,hggc,dtk,musa}/**`, for active `vllm` and `sglang` targets only.
   - Standard (non-`post_operation`) `Pack` runs carrying `loopwright_chain:` that finish with `failure`, `timed_out`, or `success`.
-  - For external vendor failures (`hggc`, `dtk`, `musa`), `repair-pack` fixes only editable recipe/overlay syntax, static `tini` wiring, `python`/`python3` alignment, `PACK_SQUASH=false` overrides in `pack/matrix.yaml` `args:`, or GitHub-verifiable patches under `pack/{hggc,dtk,musa}/patches/**`; it settles immediately as `blocked` on external registry or auth failures (`vendor_image.py` exit `3` or `4`, HTTP `401`/`403`/`404`), unverified vendor PyPI dependencies (`pkg.flytiger-eco.com` or unset `DTK_PYPI_INDEX`), or foreign-layer manifest rejections (`vendor_image.py` exit `6`).
+  - For external vendor failures (`hggc`, `dtk`, `musa`), `repair-pack` fixes only editable recipe/overlay syntax, static `tini` wiring, `python`/`python3` alignment, `PACK_SQUASH=false` overrides in `pack/matrix.yaml` `args:`, or GitHub-verifiable patches under `pack/{hggc,dtk,musa}/patches/**`; it settles immediately as `blocked` on external registry or auth failures (`vendor_image.py` exit `3` or `4`, HTTP `401`/`403`/`404`), unverified vendor PyPI dependencies (`pkg.flytiger-eco.com`), or foreign-layer manifest rejections (`vendor_image.py` exit `6`).
 - **Not handled (must be run or fixed manually):**
   - `post_operation` Pack runs (mutating released images).
   - `voxbox` and `mindie` targets, and inactive/private backends outside `cuda`, `rocm`, `cann`, `hggc`, `dtk`, and `musa` (`corex`, `maca`).

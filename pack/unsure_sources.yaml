@@ -92,13 +92,7 @@ sources:
       env_keys:
         - "DTK_VERSION"
     service_policies:
-      vllm:
-        overlay_verifier:
-          kind: "dtk_lmcache_pypi"
-          pypi_index_url: null
-          required_packages:
-            - "lmcache"
-          block_when_unconfigured: true
+      vllm: {}
       sglang: {}
 
   # 3. Moore Threads MUSA vLLM — MooreThreads/vllm-musa GitHub Releases

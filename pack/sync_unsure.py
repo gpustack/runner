@@ -3313,219 +3313,6 @@ def _is_wheel_compatible(
     return any(_platform_ok(t.platform) and _python_ok(t) for t in tags)
 
 
-class DtkLmcacheGate:
-    """Verify dtk/vllm companion packages against a configured DTK_PYPI_INDEX."""
-
-    def __init__(
-        self,
-        defaults: DefaultsConfig | None = None,
-        fetcher: HttpFetcher | None = None,
-    ) -> None:
-        self.defaults = defaults
-        self.fetcher = fetcher
-
-    def verify(
-        self,
-        *,
-        policy: dict[str, Any],
-        runtime: ResolvedRuntime | None = None,
-    ) -> OverlayOutcome:
-        raw_index = policy.get("pypi_index_url")
-        if not raw_index:
-            if policy.get("block_when_unconfigured", True):
-                return OverlayOutcome(
-                    status="blocked",
-                    reason_code="unconfigured_dtk_pypi_index",
-                    reason=(
-                        "dtk/vllm requires a configured public DTK_PYPI_INDEX to verify "
-                        "lmcache compatibility; blocked for human pin confirmation while "
-                        "dtk/sglang proceeds independently"
-                    ),
-                )
-            return OverlayOutcome(status="ok")
-
-        if self.defaults is None or self.fetcher is None:
-            msg = "DtkLmcacheGate requires defaults and fetcher when pypi_index_url is set"
-            raise SyncUnsureError(msg)
-
-        pypi_index_url = str(raw_index).strip()
-        index_base = pypi_index_url.rstrip("/") + "/"
-        parts = urllib.parse.urlsplit(index_base)
-        origin_base = f"{parts.scheme}://{parts.netloc}"
-        required_packages = [
-            str(pkg) for pkg in (policy.get("required_packages") or ["lmcache"])
-        ]
-        python_mm = runtime.python_mm if runtime is not None else None
-
-        extra_build_args: dict[str, str] = {"DTK_PYPI_INDEX": pypi_index_url}
-        verified_urls: dict[str, str] = {}
-
-        for pkg_name in required_packages:
-            pkg_canon = canonicalize_name(pkg_name)
-            pkg_index_url = urllib.parse.urljoin(index_base, f"{pkg_canon}/")
-            try:
-                pkg_html = self.fetcher.fetch_text(
-                    pkg_index_url,
-                    max_bytes=self.defaults.max_doc_bytes,
-                    timeout=float(self.defaults.http_timeout_seconds),
-                )
-            except HttpStatusError as exc:
-                if exc.status == 404:
-                    return OverlayOutcome(
-                        status="blocked",
-                        reason_code="missing_dtk_lmcache_package",
-                        reason=(
-                            f"package {pkg_name!r} not found at DTK_PYPI_INDEX "
-                            f"({pkg_index_url})"
-                        ),
-                    )
-                raise
-
-            entries = _parse_pep503_entries(
-                pkg_html,
-                index_url=pkg_index_url,
-                expected_project=pkg_name,
-                origin_base=origin_base,
-            )
-            if not self.defaults.allow_prereleases:
-                entries = [e for e in entries if not e.version.is_prerelease]
-            if not entries:
-                return OverlayOutcome(
-                    status="blocked",
-                    reason_code="missing_dtk_lmcache_package",
-                    reason=f"no release archives found for {pkg_name!r} at {pkg_index_url}",
-                )
-
-            compatible_entries: list[Pep503Entry] = []
-            py_incompat_reason: str | None = None
-            for entry in entries:
-                if entry.requires_python and python_mm:
-                    try:
-                        spec = SpecifierSet(entry.requires_python)
-                    except InvalidSpecifier:
-                        spec = None
-                    if spec is not None and not spec.contains(
-                        python_mm,
-                        prereleases=True,
-                    ):
-                        py_incompat_reason = (
-                            f"{pkg_name} {entry.version} requires Python "
-                            f"{entry.requires_python}, container has {python_mm}"
-                        )
-                        continue
-                if entry.filename.endswith(".whl") and not _is_wheel_compatible(
-                    entry.filename,
-                    platform=self.defaults.platform,
-                    python_mm=python_mm,
-                ):
-                    py_incompat_reason = (
-                        f"{pkg_name} wheel {entry.filename} is incompatible with "
-                        f"{self.defaults.platform} / Python {python_mm}"
-                    )
-                    continue
-                compatible_entries.append(entry)
-
-            if not compatible_entries:
-                return OverlayOutcome(
-                    status="blocked",
-                    reason_code="incompatible_python_requirement",
-                    reason=py_incompat_reason
-                    or (
-                        f"no compatible {pkg_name!r} archive for "
-                        f"{self.defaults.platform} / Python {python_mm}"
-                    ),
-                )
-
-            ordered = sorted(
-                compatible_entries,
-                key=lambda e: (e.version, e.filename.endswith(".whl")),
-                reverse=True,
-            )
-            selected: Pep503Entry | None = None
-            for candidate in ordered:
-                try:
-                    res = self.fetcher.fetch_bytes(
-                        candidate.url,
-                        max_bytes=self.defaults.max_archive_bytes,
-                        timeout=float(self.defaults.http_timeout_seconds),
-                    )
-                    meta = inspect_distribution_metadata(
-                        res.data,
-                        filename=candidate.filename,
-                        expected_sha256=candidate.sha256,
-                        max_metadata_bytes=self.defaults.max_metadata_bytes,
-                    )
-                except HttpStatusError as exc:
-                    if exc.status == 404:
-                        return OverlayOutcome(
-                            status="blocked",
-                            reason_code="missing_dtk_lmcache_package",
-                            reason=f"archive missing at {candidate.url} (HTTP 404)",
-                        )
-                    raise
-                except ArchiveVerificationError as exc:
-                    return OverlayOutcome(
-                        status="blocked",
-                        reason_code="dtk_lmcache_archive_verification_failed",
-                        reason=str(exc),
-                    )
-
-                if canonicalize_name(meta.name) != pkg_canon:
-                    return OverlayOutcome(
-                        status="blocked",
-                        reason_code="dtk_lmcache_archive_verification_failed",
-                        reason=f"{pkg_name} metadata Name {meta.name!r} mismatches {pkg_name!r}",
-                    )
-                try:
-                    meta_ver = Version(meta.version)
-                except InvalidVersion as exc:
-                    return OverlayOutcome(
-                        status="blocked",
-                        reason_code="dtk_lmcache_archive_verification_failed",
-                        reason=f"{pkg_name} metadata invalid Version {meta.version!r}: {exc}",
-                    )
-                if meta_ver != candidate.version:
-                    return OverlayOutcome(
-                        status="blocked",
-                        reason_code="dtk_lmcache_archive_verification_failed",
-                        reason=f"{pkg_name} metadata Version {meta.version!r} mismatches {candidate.version}",
-                    )
-                if meta.requires_python and python_mm:
-                    try:
-                        spec = SpecifierSet(meta.requires_python)
-                    except InvalidSpecifier:
-                        spec = None
-                    if spec is not None and not spec.contains(
-                        python_mm,
-                        prereleases=True,
-                    ):
-                        py_incompat_reason = (
-                            f"{pkg_name} {candidate.version} requires Python "
-                            f"{meta.requires_python}, container has {python_mm}"
-                        )
-                        continue
-                selected = candidate
-                break
-
-            if selected is None:
-                return OverlayOutcome(
-                    status="blocked",
-                    reason_code="incompatible_python_requirement",
-                    reason=py_incompat_reason
-                    or f"no {pkg_name!r} archive satisfies Python {python_mm}",
-                )
-
-            verified_urls[pkg_canon] = selected.url
-            if pkg_canon == "lmcache":
-                extra_build_args["VLLM_LMCACHE_VERSION"] = str(selected.version)
-
-        return OverlayOutcome(
-            status="ok",
-            extra_build_args=extra_build_args,
-            details=verified_urls,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Deduplication & Monotonic Floor Index
 # ---------------------------------------------------------------------------
@@ -3807,23 +3594,16 @@ def _extract_sibling_args(
         key = arg.split("=", 1)[0]
         if key.startswith(updated_prefix):
             continue
-        if updated_service == "vllm" and key == "DTK_PYPI_INDEX":
-            continue
         if (
             key
             in {
                 "VLLM_OMNI_VERSION",
                 "VLLM_CACHE_DIT_VERSION",
-                "VLLM_LMCACHE_VERSION",
             }
             and sibling_service != "vllm"
         ):
             continue
-        if (
-            key.startswith((sibling_prefix, "PACK_"))
-            or key.endswith("_VERSION")
-            or key == "DTK_PYPI_INDEX"
-        ):
+        if key.startswith((sibling_prefix, "PACK_")) or key.endswith("_VERSION"):
             kept.append(arg)
     return kept
 
@@ -4353,11 +4133,6 @@ def _process_pair(
             ov_outcome = FlytigerPypiVerifier(defaults, fetcher).verify(
                 policy=overlay_cfg,
                 engine_version=top.engine_version,
-                runtime=runtime,
-            )
-        elif ov_kind == "dtk_lmcache_pypi":
-            ov_outcome = DtkLmcacheGate(defaults, fetcher).verify(
-                policy=overlay_cfg,
                 runtime=runtime,
             )
         else:

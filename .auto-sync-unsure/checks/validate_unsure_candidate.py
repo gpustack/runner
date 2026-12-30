@@ -671,12 +671,6 @@ def _validate_matrix_and_recipes(
                 and bool(arg_map.get("VLLM_CACHE_DIT_VERSION")),
                 "ready hggc/vllm rule must pin both VLLM_OMNI_VERSION and VLLM_CACHE_DIT_VERSION",
             )
-        if sub_id == "dtk/vllm":
-            _require(
-                bool(arg_map.get("DTK_PYPI_INDEX"))
-                and bool(arg_map.get("VLLM_LMCACHE_VERSION")),
-                "ready dtk/vllm rule must pin both DTK_PYPI_INDEX and VLLM_LMCACHE_VERSION",
-            )
 
     # Validate thin vendor Dockerfiles preserve tini, match matrix.yaml pre-FROM ARG defaults,
     # and never reintroduce -vanilla or heavy tools.
@@ -968,7 +962,6 @@ def _validate_host_receipts(
 
     oci_receipts: list[dict[str, Any]] = []
     flytiger_receipts: list[dict[str, Any]] = []
-    dtk_lmcache_receipts: list[dict[str, Any]] = []
     for raw_line in receipt_file.read_text(encoding="utf-8").splitlines():
         if not raw_line.strip():
             continue
@@ -980,8 +973,6 @@ def _validate_host_receipts(
             oci_receipts.append(rec)
         elif kind == "flytiger_overlay":
             flytiger_receipts.append(rec)
-        elif kind == "dtk_lmcache":
-            dtk_lmcache_receipts.append(rec)
 
     for sub_id in ready_subs:
         backend, svc = sub_id.split("/", 1)
@@ -1015,20 +1006,6 @@ def _validate_host_receipts(
             _require(
                 bool(matched_ft),
                 f"ready hggc/vllm lacks matching host-verified verify_flytiger_overlay receipt for VLLM_OMNI_VERSION={arg_map.get('VLLM_OMNI_VERSION')!r} / VLLM_CACHE_DIT_VERSION={arg_map.get('VLLM_CACHE_DIT_VERSION')!r}",
-            )
-
-        if sub_id == "dtk/vllm":
-            matched_dtk = [
-                rec
-                for rec in dtk_lmcache_receipts
-                if (rec.get("extra_build_args") or {}).get("DTK_PYPI_INDEX")
-                == arg_map.get("DTK_PYPI_INDEX")
-                and (rec.get("extra_build_args") or {}).get("VLLM_LMCACHE_VERSION")
-                == arg_map.get("VLLM_LMCACHE_VERSION")
-            ]
-            _require(
-                bool(matched_dtk),
-                f"ready dtk/vllm lacks matching host-verified verify_dtk_lmcache receipt for DTK_PYPI_INDEX={arg_map.get('DTK_PYPI_INDEX')!r} / VLLM_LMCACHE_VERSION={arg_map.get('VLLM_LMCACHE_VERSION')!r}",
             )
 
 

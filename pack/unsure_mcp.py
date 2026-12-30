@@ -2,7 +2,7 @@
 """
 Read-only stdio MCP server for Loopwright Auto Sync Unsure verification.
 
-Exposes four bounded, allowlist-guarded, SSRF-protected tools over newline-delimited
+Exposes three bounded, allowlist-guarded, SSRF-protected tools over newline-delimited
 JSON-RPC 2.0 (matching Loopwright's ``StdioTransport``):
 
 - ``probe_vendor_sources``: Run deterministic discovery adapters over
@@ -13,9 +13,6 @@ JSON-RPC 2.0 (matching Loopwright's ``StdioTransport``):
 - ``verify_flytiger_overlay``: Perform two-tier read-only FlyTiger PEP 503 + wheel/sdist
   METADATA verification for ``hggc/vllm`` (``vllm-omni`` + ``cache-dit``) and emit a
   host-side verified receipt on success.
-- ``verify_dtk_lmcache``: Verify ``dtk/vllm`` companion ``lmcache`` wheels against a
-  configured public HTTPS PyPI index (or return structured ``blocked`` when unconfigured)
-  and emit a host-side verified receipt on success.
 
 This server never mutates repository files or pushes images.
 """
@@ -163,28 +160,6 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                 },
             },
             "required": ["engine_version", "ppu_sdk"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "verify_dtk_lmcache",
-        "description": (
-            "Verify dtk/vllm companion lmcache package availability and metadata "
-            "against a public HTTPS PEP 503 PyPI index, or settle blocked when "
-            "unconfigured, and record a verified host receipt on success."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "pypi_index_url": {
-                    "type": "string",
-                    "description": "Optional public HTTPS PEP 503 PyPI index URL override.",
-                },
-                "python_version": {
-                    "type": "string",
-                    "description": "Container Python major.minor version (e.g. 3.12).",
-                },
-            },
             "additionalProperties": False,
         },
     },
@@ -520,85 +495,6 @@ class UnsureMcpServer:
             self._record_receipt({"kind": "flytiger_overlay", **result})
         return result
 
-    def _tool_verify_dtk_lmcache(self, args: dict[str, Any]) -> dict[str, Any]:
-        source = self._source_by_pair.get(("dtk", "vllm"))
-        if source is None:
-            return {
-                "status": "error",
-                "reason_code": "missing_dtk_source",
-                "reason": "dtk/vllm source is not configured in unsure_sources.yaml",
-            }
-        base_policy = dict(
-            (source.service_policies.get("vllm") or {}).get("overlay_verifier") or {},
-        )
-        override_url = args.get("pypi_index_url")
-        if isinstance(override_url, str) and override_url.strip():
-            candidate_url = override_url.strip()
-            try:
-                parsed = SYNC.validate_fetch_url(candidate_url, self.url_policy)
-            except SYNC.SecurityError as exc:
-                return {
-                    "status": "blocked",
-                    "reason_code": "invalid_dtk_pypi_index",
-                    "reason": f"invalid pypi_index_url rejected: {exc}",
-                }
-            if parsed.scheme.lower() == "http" and (
-                parsed.hostname or ""
-            ).lower() not in {
-                "127.0.0.1",
-                "localhost",
-                "::1",
-            }:
-                return {
-                    "status": "blocked",
-                    "reason_code": "invalid_dtk_pypi_index",
-                    "reason": "DTK_PYPI_INDEX must use https://",
-                }
-            base_policy["pypi_index_url"] = candidate_url
-
-        python_mm = (
-            str(args["python_version"]).strip() if args.get("python_version") else None
-        )
-        runtime = (
-            SYNC.ResolvedRuntime(
-                runtime_major_minor="0.0",
-                original_backend_version="0.0",
-                ppu_sdk=None,
-                python_mm=python_mm,
-                cuda_mm=None,
-            )
-            if python_mm
-            else None
-        )
-        try:
-            outcome = SYNC.DtkLmcacheGate(
-                self.config.defaults,
-                self.fetcher,
-            ).verify(
-                policy=base_policy,
-                runtime=runtime,
-            )
-        except (SYNC.SyncUnsureError, OSError, TimeoutError) as exc:
-            return {
-                "status": "error",
-                "reason_code": "dtk_pypi_fetch_error",
-                "reason": str(exc),
-            }
-
-        result: dict[str, Any] = {
-            "status": outcome.status,
-            "reason_code": outcome.reason_code,
-            "reason": outcome.reason,
-            "backend": "dtk",
-            "service": "vllm",
-            "python_version": python_mm,
-            "extra_build_args": dict(outcome.extra_build_args),
-            "details": dict(outcome.details),
-        }
-        if outcome.status == "ok":
-            self._record_receipt({"kind": "dtk_lmcache", **result})
-        return result
-
     def handle_request(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Process a single JSON-RPC 2.0 request and return a response (or None for notifications)."""
         req_id = message.get("id")
@@ -681,7 +577,6 @@ class UnsureMcpServer:
                 "probe_vendor_sources": self._tool_probe_vendor_sources,
                 "inspect_oci_image": self._tool_inspect_oci_image,
                 "verify_flytiger_overlay": self._tool_verify_flytiger_overlay,
-                "verify_dtk_lmcache": self._tool_verify_dtk_lmcache,
             }
             handler = handlers.get(str(tool_name))
             if handler is None:

@@ -273,10 +273,9 @@ contract without the legacy `runtime` apt/GCC/CMake/Python-buildkit stages, `uv`
     `cache-dit==` before filtering it out in favor of the PPU `cache-dit` pin, deduplicates GUI
     OpenCV packages back to the base image's `opencv-python-headless` version, and applies patches
     under `pack/hggc/patches/{vllm_omni,ray}/`.
-  - `pack/dtk/Dockerfile.vllm`: removes vendor `/root/.pip/pip.conf` and `/etc/pip.conf`, installs
-    `lmcache==${VLLM_LMCACHE_VERSION}` via `python3 -m pip` only when both `DTK_PYPI_INDEX` and
-    `VLLM_LMCACHE_VERSION` are non-empty, pins `numpy==1.26.4`, and uninstalls CUDA-only `nixl`,
-    `nixl-cu12`, and `nixl-cu13` (asserting `nixl_ep*` modules are absent).
+  - `pack/dtk/Dockerfile.vllm`: removes vendor `/root/.pip/pip.conf` and `/etc/pip.conf`, pins
+    `numpy==1.26.4`, and uninstalls CUDA-only `nixl`, `nixl-cu12`, and `nixl-cu13` (asserting
+    `nixl_ep*` modules are absent).
 
 ### ROCm vLLM runtime lines
 
