@@ -5403,6 +5403,31 @@
   {
     "backend": "dtk",
     "backend_version": "26.04",
+    "original_backend_version": "26.04.1",
+    "backend_variant": "",
+    "service": "sglang",
+    "service_version": "0.5.18",
+    "platform": "linux/amd64",
+    "docker_image": "gpustack/runner:dtk26.04-sglang0.5.18",
+    "deprecated": false,
+    "dependencies": {
+      "diffusers": "0.37.0",
+      "flash-attn": "2.8.4+dtk2604.torch2110.2610191835.g18ee46",
+      "mooncake-transfer-engine": "0.3.13.post1+dtk2604.2609222101.g466e70",
+      "nixl": "1.3.0+dtk2604.torch2110.2610161615.g5b3f3e",
+      "ray": "2.59.0",
+      "runai-model-streamer": "0.15.7",
+      "sglang": "0.5.18+dtk2604.torch2110.2610211227.g414c32",
+      "sglang-kernel": "0.4.6.post1+dtk2604.torch2110.2610211945.gcda280",
+      "sglang-router": "0.3.2+dtk2604.torch2110.2608272003.ge769cd",
+      "torch": "2.11.0+dtk2604.2610211125.ga346d2",
+      "transformers": "5.12.1",
+      "vllm": "0.25.1+das185.dtk2604.torch2110.2608171710.g7b108a"
+    }
+  },
+  {
+    "backend": "dtk",
+    "backend_version": "26.04",
     "original_backend_version": "26.04",
     "backend_variant": "",
     "service": "sglang",
