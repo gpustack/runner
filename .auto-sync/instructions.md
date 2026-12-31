@@ -79,6 +79,7 @@ Workspace and tool path rules:
 ### `cuda/sglang` (`pack/cuda/Dockerfile.sglang`)
 - `SGLANG_TORCH_VERSION` / `SGLANG_TORCH_CUDA_VERSION`: match the Torch version the SGLang base image ships for this CUDA line.
 - `SGLANG_LMCACHE_VERSION`: built from source (`>= 0.4.6`); must support the new SGLang and stay **identical** to `cuda/vllm`, `rocm/vllm`, and `rocm/sglang` LMCache pins (no MP wire handshake).
+- `SGLANG_FASTSAFETENSORS_VERSION`: empty keeps the base image's `fastsafetensors`; set it while the SGLang base omits `fastsafetensors` (keep `>= 0.5.0` for `sgl-project/sglang#40065` safe `fb.close()` and aligned with `cuda/vllm`'s `requirements/cuda.txt` resolution), and clear it once the upstream SGLang base ships a compatible wheel.
 - `SGLANG_NVIDIA_HPCX_VERSION` / `SGLANG_AWS_EFA_VERSION`: track the CUDA base line, not SGLang; bump only when the CUDA line requires it.
 
 ### `rocm/vllm` (`pack/rocm/Dockerfile.vllm`)
